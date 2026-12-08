@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+out/
+sports/
+metrica-sample-data/
+youth7/
+promises/
+*.pt
+*.mp4
+*.mov
+.DS_Store
