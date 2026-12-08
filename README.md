@@ -86,3 +86,7 @@ stages need the `video` extra.
 Detection models, pitch mapping and the team classifier come from
 [roboflow/sports](https://github.com/roboflow/sports). Validation uses the
 [Metrica Sports sample data](https://github.com/metrica-sports/sample-data).
+
+## Licence
+
+[MIT](LICENSE)
