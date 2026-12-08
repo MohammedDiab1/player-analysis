@@ -7,7 +7,7 @@ name = "player-analysis"
 version = "0.1.0"
 description = "Football match video to coaching feedback: tracking, passes, options and decision reviews"
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "Proprietary. All rights reserved; permission required for any use." }
 requires-python = ">=3.10"
 dependencies = [
     "numpy",

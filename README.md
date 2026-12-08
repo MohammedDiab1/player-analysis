@@ -2,6 +2,9 @@
 
 [![CI](https://github.com/MohammedDiab1/player-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/MohammedDiab1/player-analysis/actions/workflows/ci.yml)
 
+> **Permission required.** This code may be read, but not used, copied or
+> modified without the owner's written permission. See [Licence](#licence).
+
 Turn football match video into coaching feedback: who had the ball, what they
 did with it, what else was on, and which option was best.
 
@@ -89,4 +92,6 @@ Detection models, pitch mapping and the team classifier come from
 
 ## Licence
 
-[MIT](LICENSE)
+All rights reserved. The code is public to read, but **any use requires the
+owner's written permission**. See [LICENSE](LICENSE); to ask, open an
+[issue](https://github.com/MohammedDiab1/player-analysis/issues).

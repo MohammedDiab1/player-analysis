@@ -1,21 +1,44 @@
-MIT License
+Copyright (c) 2026 MohammedDiab1. All rights reserved.
 
-Copyright (c) 2026 MohammedDiab1
+Permission required for any use
+-------------------------------
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This repository is published so that it can be read and evaluated. No licence
+or other right is granted by its publication.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+You may view the source code on GitHub. Any other use requires the prior
+written permission of the copyright holder. This includes, without limitation:
+
+  - running the software, for any purpose, whether personal, educational,
+    research, internal or commercial;
+  - copying, modifying, merging or creating derivative works of it;
+  - publishing, distributing, sublicensing or selling it or any part of it;
+  - using it, or its output, to provide a product or service.
+
+To request permission, open an issue at
+https://github.com/MohammedDiab1/player-analysis/issues or contact the owner
+through https://github.com/MohammedDiab1. Permission, if given, will state its
+own terms.
+
+Earlier versions
+----------------
+
+Versions of this repository published under the MIT License before this notice
+was added remain available under that licence. This notice applies to this
+version and all later ones.
+
+Third-party components
+----------------------
+
+This software depends on third-party software, models and data that are not
+covered by this notice and remain under their own licences.
+
+Disclaimer
+----------
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
