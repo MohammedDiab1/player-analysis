@@ -1,6 +1,6 @@
 """Clean a tracking.csv and derive possession, passes and per-player stats.
 
-    python analyse.py --tracking out/clip10/tracking.csv
+    player-analysis events --tracking out/clip/tracking.csv
 
 Writes next to the input: tracking_clean.csv, possession.csv, events.csv,
 players.csv and analysis.txt.
@@ -185,7 +185,7 @@ def add_deflections(runs, f, dist, dv, ids, team_of, fps):
     for _, a, b in runs:
         busy[max(0, a - clear):b + clear + 1] = True
     cand = np.where((dv >= KINK_DV) & ~busy)[0]
-    extra, last = [], -10 ** 9
+    extra = []
     for i in cand[np.argsort(-dv[cand])]:
         if any(abs(i - j) <= clear for j, _ in extra):
             continue
@@ -393,10 +393,10 @@ def analyse(raw: pd.DataFrame, fps: float):
     return df, poss, ev, player_stats(df, poss, ev, fps)
 
 
-if __name__ == "__main__":
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--tracking", required=True)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     raw = pd.read_csv(a.tracking)
     t = raw.drop_duplicates("frame").sort_values("frame")
     fps = float(1 / np.median(np.diff(t["time_s"]) / np.diff(t["frame"])))
@@ -412,3 +412,7 @@ if __name__ == "__main__":
     if len(ev):
         print(ev[["type", "team", "from_id", "to_id", "start_s", "end_s",
                   "length_m"]].round(2).to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()

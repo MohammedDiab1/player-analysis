@@ -3,7 +3,7 @@
 For every labelled completed pass in a Metrica game we rate all team-mates at
 the moment of the pass and see where the real receiver ranks.
 
-    python validate_options.py --game 2
+    player-analysis validate-options --game 2
 """
 
 import argparse
@@ -11,16 +11,16 @@ import argparse
 import numpy as np
 import pandas as pd
 
-import options
-import validate_metrica as v
+from .. import options
+from . import metrica as v
 
 PITCH = (v.LENGTH, v.WIDTH)
 
-if __name__ == "__main__":
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", type=int, default=2)
     ap.add_argument("--minutes", type=float, default=45)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     n = int(a.minutes * 60 * v.FPS)
     df = v.load_tracking(a.game, n)
     direction = options.attack_directions(df[df["frame"] < 50])  # kick-off shape
@@ -64,3 +64,7 @@ if __name__ == "__main__":
     best = [o["safe"].max() for o in best if len(o)]
     print(f"intercepted passes: {len(best)}; safest option available at that "
           f"moment averaged {np.mean(best):.0%}")
+
+
+if __name__ == "__main__":
+    main()

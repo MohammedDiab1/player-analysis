@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "player-analysis"
+version = "0.1.0"
+description = "Football match video to coaching feedback: tracking, passes, options and decision reviews"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pandas",
+    "scipy",
+]
+
+[project.optional-dependencies]
+# Everything needed to go from video to coaching video.
+video = [
+    "sports @ git+https://github.com/roboflow/sports.git",
+    "supervision==0.25.1",  # newer releases break the roboflow/sports helpers
+    "ultralytics",
+    "opencv-python",
+    "pillow",
+    "scikit-learn",
+    "tqdm",
+    "gdown",
+]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+player-analysis = "player_analysis.cli:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/player_analysis"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]

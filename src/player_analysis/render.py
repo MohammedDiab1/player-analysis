@@ -1,10 +1,10 @@
 """Broadcast-style video of tracking, possession, passes and turnovers.
 
-    python render_events.py --source clip.mp4 --dir out/clip \
+    player-analysis render --source clip.mp4 --dir out/clip \
         --names "GREEN,RED" --colors "#7DFF6B,#FF4B4B"
 
 Reads tracking_clean.csv, possession.csv and events.csv from --dir (written by
-analyse.py) and writes events.mp4 there.
+`events`) and writes events.mp4 there.
 """
 
 import argparse
@@ -17,10 +17,10 @@ import numpy as np
 import pandas as pd
 import supervision as sv
 from PIL import Image, ImageDraw, ImageFont
+from sports.configs.soccer import SoccerPitchConfiguration
 from tqdm import tqdm
 
-import options
-from sports.configs.soccer import SoccerPitchConfiguration
+from . import options
 
 CONFIG = SoccerPitchConfiguration()
 FONT_DIR = "/System/Library/Fonts/Supplemental/"
@@ -155,8 +155,10 @@ class MiniMap:
     def cm(self, p):
         return (self.pad + int(p[0] * self.k), self.pad + int(p[1] * self.k))
 
+    scale = (100.0, 100.0)
+
     def m(self, x_m, y_m):
-        return self.cm((x_m * 100, y_m * 100))
+        return self.cm((x_m * self.scale[0], y_m * self.scale[1]))
 
     def paste(self, frame, img, x, y):
         roi = frame[y:y + self.h, x:x + self.w]
@@ -414,12 +416,14 @@ def render(source: str, d: str, names, colors) -> str:
 
     ball_px = track[track["kind"] == "ball"].set_index("frame")[["px_x", "px_y"]]
 
+    pitch = options.read_pitch(d)
     direction = options.attack_directions(track)
     pauses, verdicts = {}, []
     for e in ev.itertuples():
         pauses.setdefault(options.decision_frame(e, poss, fps), e)
 
     mini = MiniMap(px(470))
+    mini.scale = (CONFIG.length / pitch[0], CONFIG.width / pitch[1])  # m -> template cm
     texts = Texts(S)
     raw_path = os.path.join(d, "events_raw.mp4")
     target = os.path.join(d, "events.mp4")
@@ -487,7 +491,7 @@ def render(source: str, d: str, names, colors) -> str:
             if h_id in pos:
                 h_team = int(people[people.track_id == h_id].team.iloc[0])
                 live = options.pass_options(options.snapshot(
-                    track_near(i), i, fps), h_id, direction[h_team])
+                    track_near(i), i, fps), h_id, direction[h_team], pitch)
                 if len(live):
                     live = live[~live["offside"]
                                 & (live["safe"] >= options.MIN_SAFE_SHOWN)].head(3)
@@ -626,7 +630,7 @@ def render(source: str, d: str, names, colors) -> str:
             e = pauses.get(i)
             if e is not None and e.from_id in pos:
                 snap = options.snapshot(track_near(i), i, fps)
-                opts = options.pass_options(snap, e.from_id, direction[e.team])
+                opts = options.pass_options(snap, e.from_id, direction[e.team], pitch)
                 if len(opts) and (~opts["offside"]).any():
                     verdicts.append((e, verdict_text(e, opts)))
                     to_px = None
@@ -653,12 +657,16 @@ def render(source: str, d: str, names, colors) -> str:
     return target
 
 
-if __name__ == "__main__":
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True)
     ap.add_argument("--dir", required=True)
     ap.add_argument("--names", default="TEAM A,TEAM B")
     ap.add_argument("--colors", default="#FF5C8A,#35C9FF")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     print(render(a.source, a.dir, a.names.split(","),
                  [bgr(c) for c in a.colors.split(",")]))
+
+
+if __name__ == "__main__":
+    main()

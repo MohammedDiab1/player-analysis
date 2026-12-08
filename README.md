@@ -1,5 +1,7 @@
 # player-analysis
 
+[![CI](https://github.com/MohammedDiab1/player-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/MohammedDiab1/player-analysis/actions/workflows/ci.yml)
+
 Turn football match video into coaching feedback: who had the ball, what they
 did with it, what else was on, and which option was best.
 
@@ -7,84 +9,80 @@ The output is a video that pauses before each pass, plays out the options the
 player had (ball against the nearest defender), recommends one, and then gives
 a verdict on what the player actually did.
 
-## Pipeline
+## Quick start
 
-| Step | Script | Output |
-|---|---|---|
-| Video to positions | `extract_tracking.py` | `tracking.csv` (players, goalkeepers, referees, ball; pitch metres and pixels) |
-| Clean and detect events | `analyse.py` | `tracking_clean.csv`, `possession.csv`, `events.csv`, `players.csv` |
-| Rate the options | `options.py` | `decisions.csv` |
-| Coaching video | `render_events.py` | `events.mp4` |
-
-Detection, tracking, team assignment and pitch mapping come from
-[roboflow/sports](https://github.com/roboflow/sports). Everything after that
-(cleaning, track re-linking, possession, passes, turnovers, options, rendering)
-is in this repo.
-
-## Setup
-
-macOS with Apple Silicon, Python 3.11, ffmpeg.
+Requires macOS on Apple Silicon, Python 3.11 and ffmpeg.
 
 ```bash
-./setup.sh
-```
-
-This clones roboflow/sports and the Metrica sample data, creates `.venv`, and
-downloads the pretrained models and five 30-second sample clips.
-
-## Run
-
-```bash
+git clone git@github.com:MohammedDiab1/player-analysis.git
+cd player-analysis
+./scripts/setup.sh          # environment, models, sample clips, validation data
 . .venv/bin/activate
-CLIP=sports/examples/soccer/data/121364_0.mp4
-python extract_tracking.py --source $CLIP --out-dir out/demo
-python analyse.py --tracking out/demo/tracking.csv
-python options.py --dir out/demo
-python render_events.py --source $CLIP --dir out/demo --names "GREEN,RED" --colors "#8CFF5A,#FF4B4B"
+
+player-analysis run --source data/clips/121364_0.mp4 --out-dir out/demo \
+    --names "GREEN,RED" --colors "#8CFF5A,#FF4B4B"
+open out/demo/events.mp4
 ```
 
-Extraction takes about 15 seconds per second of video on an M-series Mac.
+Tracking takes about 15 seconds per second of video on an M-series Mac.
 
-## What the options model considers
+## Commands
 
-For the player on the ball, each option gets a **safety** (can a defender reach
-the ball's path first, is the receiver marked, how long is the pass) and a
-**threat** (how dangerous the target position is):
+`run` chains the four steps; each can also be run alone.
 
-- pass to feet, including long balls and switches of play
-- through ball into space ahead of a team-mate
-- carrying the ball forward
-- shooting, when in range with a clear path
-
-Options in an offside position are excluded, and an option too unsafe to
-complete is never recommended.
-
-## How good is it
-
-Scored against the hand-labelled [Metrica sample games](https://github.com/metrica-sports/sample-data)
-(thresholds tuned on game 1, numbers below are game 2, first half):
-
-| | Precision | Recall |
+| Command | Reads | Writes |
 |---|---|---|
-| Passes | 92% | 83% |
-| Turnovers (both players right) | 49% | 54% |
+| `player-analysis track` | video | `tracking.csv`, `summary.txt`, `meta.json` |
+| `player-analysis events` | `tracking.csv` | `tracking_clean.csv`, `possession.csv`, `events.csv`, `players.csv` |
+| `player-analysis options` | the files above | `decisions.csv` |
+| `player-analysis render` | video and the files above | `events.mp4` |
+| `player-analysis validate-events` | Metrica sample games | precision and recall for passes and turnovers |
+| `player-analysis validate-options` | Metrica sample games | how often the real receiver is a top option |
 
-For the options model, the player who really received the pass is the model's
-top-ranked option 40% of the time and in its top three 72% (chance: 9% and 27%).
+For youth, small-sided or closer-camera footage use the general detector and
+give the real pitch size:
 
 ```bash
-python validate_metrica.py --game 2
-python validate_metrica.py --game 2 --noise 0.3 --fragment 30
-python validate_options.py --game 2
+player-analysis run --source match.mp4 --out-dir out/match --detector generic --pitch 65x45
 ```
 
-## Known limits
+## Repository layout
 
-- Turnovers are only about half right.
-- The ball in the air is mapped to the wrong ground position.
-- Only players visible in the frame are known.
-- The safety number is conservative and threat is a simple distance-to-goal
-  formula; a "better option" verdict is a prompt for discussion, not a ruling.
-- The pretrained models expect a broadcast view of a full-size pitch. On a
-  7-a-side youth match filmed with a panning touchline camera, pitch mapping,
-  player detection, team assignment and ball detection all failed.
+```
+src/player_analysis/
+    cli.py          command-line entry point
+    tracking.py     video -> positions (detection, tracking, teams, pitch mapping)
+    events.py       cleaning, track re-linking, possession, passes, turnovers
+    options.py      options for the player on the ball and the recommendation
+    render.py       coaching video
+    paths.py        where models and data live
+    validation/     scoring against hand-labelled games
+tests/              unit tests on synthetic play (no video or models needed)
+docs/               how it works, and how well
+scripts/setup.sh    one-time setup
+```
+
+Models, clips, validation data and results (`models/`, `data/`, `out/`) are
+downloaded or generated, and are not in the repository.
+
+## Documentation
+
+- [How it works](docs/how-it-works.md): each stage, its rules and its output files
+- [Accuracy and limits](docs/accuracy.md): measured results and what does not work yet
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+ruff check src tests
+pytest
+```
+
+The core (`events`, `options`) needs only numpy, pandas and scipy; the video
+stages need the `video` extra.
+
+## Credits
+
+Detection models, pitch mapping and the team classifier come from
+[roboflow/sports](https://github.com/roboflow/sports). Validation uses the
+[Metrica Sports sample data](https://github.com/metrica-sports/sample-data).

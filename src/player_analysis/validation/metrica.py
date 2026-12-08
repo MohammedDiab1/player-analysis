@@ -1,6 +1,6 @@
 """Score the possession/pass logic against Metrica's hand-labelled events.
 
-    python validate_metrica.py --game 1 [--noise 0.3]
+    player-analysis validate-events --game 1 [--noise 0.3]
 
 --noise adds random position error (metres) to mimic video tracking.
 """
@@ -10,9 +10,10 @@ import argparse
 import numpy as np
 import pandas as pd
 
-import analyse
+from .. import events as analyse
+from ..paths import METRICA
 
-DATA = "metrica-sample-data/data/Sample_Game_{g}/Sample_Game_{g}_{name}.csv"
+DATA = str(METRICA / "Sample_Game_{g}" / "Sample_Game_{g}_{name}.csv")
 LENGTH, WIDTH, FPS = 105.0, 68.0, 25.0
 MATCH_S = 2.0
 
@@ -105,7 +106,6 @@ def score_relink(raw: pd.DataFrame) -> str:
     pieces["true"] = pieces["track_id"] // 1000
     breaks = before - pieces["true"].nunique()
     # which original piece ended up under which id
-    first = linked.sort_values("frame").drop_duplicates("track_id")
     new_of = dict(zip(people["track_id"], people["track_id"]))
     m = people.drop_duplicates("track_id").merge(
         linked[["frame", "x_m", "y_m", "track_id"]].rename(
@@ -121,14 +121,14 @@ def score_relink(raw: pd.DataFrame) -> str:
             f"{right / max(breaks, 1):.0%}")
 
 
-if __name__ == "__main__":
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", type=int, default=1)
     ap.add_argument("--minutes", type=float, default=45)
     ap.add_argument("--noise", type=float, default=0.0)
     ap.add_argument("--fragment", type=float, default=0.0,
                     help="break tracks about every N seconds and score re-linking")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     n = int(a.minutes * 60 * FPS)
     raw = load_tracking(a.game, n)
     rng = np.random.default_rng(0)
@@ -137,7 +137,7 @@ if __name__ == "__main__":
     print(f"game {a.game}, first {a.minutes:.0f} min, noise {a.noise} m")
     if a.fragment:
         print(score_relink(fragment(raw, a.fragment, rng)))
-        raise SystemExit
+        return
     df, poss, ev, _ = analyse.analyse(raw, FPS)
 
     t = pd.read_csv(DATA.format(g=a.game, name="RawEventsData"))
@@ -164,3 +164,7 @@ if __name__ == "__main__":
     line("ball won, by the right player", mine, pd.DataFrame(
         {"to_id": pid(rec["From"]), "end_s": rec["Start Time [s]"]}
     ).reset_index(drop=True), keys=("to_id",), when="end_s")
+
+
+if __name__ == "__main__":
+    main()

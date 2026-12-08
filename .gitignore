@@ -1,11 +1,18 @@
+# environments and caches
 .venv/
 __pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# downloaded models, sample clips, reference data, results
+models/
+data/
 out/
-sports/
-metrica-sample-data/
-youth7/
-promises/
 *.pt
 *.mp4
 *.mov
+
 .DS_Store

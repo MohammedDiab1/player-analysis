@@ -6,7 +6,7 @@ For every team-mate we estimate
   threat  - how dangerous the receiver's position is (0-1, nearer goal = higher)
   score   - safe * threat  minus  (1 - safe) * danger if the ball is lost there
 
-    python options.py --dir out/clip        (needs analyse.py to have run)
+    player-analysis options --dir out/clip     (after `events`)
 
 writes decisions.csv: each pass or lost ball, what was chosen, what was best.
 """
@@ -264,6 +264,16 @@ def decisions(df, ev, poss, fps, pitch=(120.0, 70.0)) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def read_pitch(d: str) -> tuple:
+    """Real pitch size saved by `track` (default: full size)."""
+    import json
+    path = os.path.join(d, "meta.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            return tuple(json.load(f)["pitch"])
+    return (120.0, 70.0)
+
+
 def player_summary(dec: pd.DataFrame) -> pd.DataFrame:
     g = dec.groupby(["team", "player"])
     return pd.DataFrame({
@@ -276,18 +286,22 @@ def player_summary(dec: pd.DataFrame) -> pd.DataFrame:
     }).reset_index()
 
 
-if __name__ == "__main__":
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     df = pd.read_csv(os.path.join(a.dir, "tracking_clean.csv"))
     ev = pd.read_csv(os.path.join(a.dir, "events.csv"))
     t = df.drop_duplicates("frame").sort_values("frame")
     fps = float(1 / np.median(np.diff(t["time_s"]) / np.diff(t["frame"])))
     poss = pd.read_csv(os.path.join(a.dir, "possession.csv"))
-    dec = decisions(df, ev, poss, fps)
+    dec = decisions(df, ev, poss, fps, read_pitch(a.dir))
     dec.to_csv(os.path.join(a.dir, "decisions.csv"), index=False, float_format="%.3f")
     cols = ["time_s", "player", "outcome", "chosen_id", "chosen_safe", "best_option",
             "best_safe", "chosen_rank", "verdict"]
     print(dec[[c for c in cols if c in dec]].round(2).to_string(index=False))
     print(player_summary(dec).to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()
