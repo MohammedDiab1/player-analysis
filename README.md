@@ -39,6 +39,7 @@ Tracking takes about 15 seconds per second of video on an M-series Mac.
 | `player-analysis events` | `tracking.csv` | `tracking_clean.csv`, `possession.csv`, `events.csv`, `players.csv` |
 | `player-analysis options` | the files above | `decisions.csv` |
 | `player-analysis render` | video and the files above | `events.mp4` |
+| `player-analysis player` | video and the files above | `player_<n>/focus.mp4`, `reel.mp4`, `report.png` for one player |
 | `player-analysis validate-events` | Metrica sample games | precision and recall for passes and turnovers |
 | `player-analysis validate-options` | Metrica sample games | how often the real receiver is a top option |
 
@@ -49,6 +50,17 @@ give the real pitch size:
 player-analysis run --source match.mp4 --out-dir out/match --detector generic --pitch 65x45
 ```
 
+To follow one player, find their number and then ask for them:
+
+```bash
+player-analysis player --source match.mp4 --dir out/match --list 5      # ids.jpg: numbers at 5 s
+player-analysis player --source match.mp4 --dir out/match --id 19 --name "ANNA"
+player-analysis player --source match.mp4 --dir out/match --pick        # or click the player
+```
+
+Numbers are tracker numbers, not shirt numbers: a player who leaves the picture
+can come back with a new one. Join them by hand with `--id 19,27`.
+
 ## Repository layout
 
 ```
@@ -58,6 +70,7 @@ src/player_analysis/
     events.py       cleaning, track re-linking, possession, passes, turnovers
     options.py      options for the player on the ball and the recommendation
     render.py       coaching video
+    player.py       one player: spotlight video, reel and report
     paths.py        where models and data live
     validation/     scoring against hand-labelled games
 tests/              unit tests on synthetic play (no video or models needed)

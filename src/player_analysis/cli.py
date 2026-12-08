@@ -8,6 +8,7 @@ COMMANDS = {
     "events": ("events", "tracking.csv -> possession, passes, turnovers, player stats"),
     "options": ("options", "rate each decision's options -> decisions.csv"),
     "render": ("render", "coaching video with paused decision reviews"),
+    "player": ("player", "follow one player: spotlight video, reel and report"),
     "validate-events": ("validation.metrica", "score passes/turnovers on Metrica"),
     "validate-options": ("validation.options", "score the options model on Metrica"),
     "tune": ("validation.tune", "sweep event thresholds on Metrica game 1"),
