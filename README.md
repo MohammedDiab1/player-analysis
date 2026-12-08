@@ -50,6 +50,11 @@ give the real pitch size:
 player-analysis run --source match.mp4 --out-dir out/match --detector generic --pitch 65x45
 ```
 
+For a long video add `--fast` (lighter detector, about 4x quicker). Tracking is
+saved in one-minute chunks under `<out-dir>/chunks`; if a run stops, start the
+same command again and it carries on. Frames with no pitch in view (close-ups,
+crowd) are skipped.
+
 To follow one player, find their number and then ask for them:
 
 ```bash

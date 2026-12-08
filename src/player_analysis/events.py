@@ -398,6 +398,17 @@ def main(argv=None):
     ap.add_argument("--tracking", required=True)
     a = ap.parse_args(argv)
     raw = pd.read_csv(a.tracking)
+    meta = os.path.join(os.path.dirname(a.tracking), "meta.json")
+    if os.path.exists(meta):
+        import json
+        with open(meta) as f:
+            m = json.load(f)
+        if m.get("detector") == "generic":
+            # a moving camera loses players at the picture's edge, so a piece that
+            # starts seconds later nearby is often someone else: join only short breaks
+            global RELINK_MAX_GAP_S, RELINK_MAX_M
+            RELINK_MAX_GAP_S = 1.5
+            RELINK_MAX_M = 15.0 * m["pitch"][0] / 120.0
     t = raw.drop_duplicates("frame").sort_values("frame")
     fps = float(1 / np.median(np.diff(t["time_s"]) / np.diff(t["frame"])))
     df, poss, ev, players = analyse(raw, fps)

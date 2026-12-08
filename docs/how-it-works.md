@@ -16,6 +16,11 @@ assign teams, and map image positions to pitch positions.
 | Teams | image-embedding clusters | shirt colour; referee and keepers set aside as "other" |
 | Ball | roboflow/sports ball model on image tiles | the same, plus the general detector's ball class |
 
+In generic mode a track is cut whenever it stops being one person: at a camera
+cut, when it jumps across the picture, or when the shirt colour changes and
+stays changed (the tracker swapped two players who crossed). Pieces are then
+only joined across breaks of up to 1.5 seconds.
+
 Pitch mapping uses the roboflow/sports pitch keypoint model in both modes.
 `--pitch LENGTHxWIDTH` gives the real pitch size in metres (default 120x70).
 

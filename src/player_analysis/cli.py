@@ -26,6 +26,7 @@ def run(argv):
     ap.add_argument("--detector", default="broadcast", choices=["broadcast", "generic"])
     ap.add_argument("--pitch", default="120x70")
     ap.add_argument("--max-seconds")
+    ap.add_argument("--fast", action="store_true")
     ap.add_argument("--names", default="TEAM A,TEAM B")
     ap.add_argument("--colors", default="#FF5C8A,#35C9FF")
     a = ap.parse_args(argv)
@@ -33,6 +34,8 @@ def run(argv):
              "--pitch", a.pitch]
     if a.max_seconds:
         track += ["--max-seconds", a.max_seconds]
+    if a.fast:
+        track += ["--fast"]
     call("track", track)
     call("events", ["--tracking", os.path.join(a.out_dir, "tracking.csv")])
     call("options", ["--dir", a.out_dir])

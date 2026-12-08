@@ -219,19 +219,109 @@ class KitColours:
         return self._assign(np.array([self.feature(c) for c in crops]))[0].tolist()
 
 
+CUT_DIFF = 28.0       # mean grey-level change that marks a camera cut
+JUMP_SHARE = 0.12     # of frame height: further than this in one frame is another person
+TEAM_RUN_S = 0.5      # a track must show the other kit this long to be split
+
+
+def is_cut(prev_small, small) -> bool:
+    return prev_small is not None and float(cv2.absdiff(prev_small, small).mean()) > CUT_DIFF
+
+
+def split_tracks(df: pd.DataFrame, fps: float, height: int) -> pd.DataFrame:
+    """Cut a track wherever it stops being the same person: the tracker hops
+    to someone else (a jump in the picture) or the shirt changes colour and
+    stays changed (it swapped two players who crossed)."""
+    people = df["kind"] != "ball"
+    next_id = int(df.loc[people, "track_id"].max()) + 1
+    run = max(2, int(TEAM_RUN_S * fps))
+    out = df.copy()
+    for tid, g in df[people].sort_values("frame").groupby("track_id"):
+        step = np.hypot(g["px_x"].diff(), g["px_y"].diff()) / g["frame"].diff().clip(lower=1)
+        cut = (step > JUMP_SHARE * height).to_numpy().copy()
+        obs = g["team"].to_numpy()
+        seen, start = None, 0  # kit of the current piece
+        for i in range(len(g) - run + 1):
+            window = obs[i:i + run]
+            if window[0] >= 0 and (window == window[0]).all():
+                if seen is not None and window[0] != seen and i > start:
+                    cut[i] = True
+                    start = i
+                seen = window[0]
+        piece = np.cumsum(cut)
+        for k in np.unique(piece)[1:]:
+            out.loc[g.index[piece == k], "track_id"] = next_id
+            next_id += 1
+    return out
+
+
+COLUMNS = ["frame", "kind", "track_id", "team", "x_m", "y_m", "px_x", "px_y", "confidence"]
+CHUNK_IDS = 100_000   # track numbers reserved per chunk
+
+
+def densify(df: pd.DataFrame, stride: int) -> pd.DataFrame:
+    """After analysing every Nth frame, give people a position on the frames
+    in between (straight line), so later steps see every frame."""
+    if stride <= 1:
+        return df
+    num = ["x_m", "y_m", "px_x", "px_y"]
+    people = df[df["kind"] != "ball"]
+    out = [df[df["kind"] == "ball"]]
+    for _, g in people.groupby("track_id"):
+        g = g.drop_duplicates("frame").set_index("frame").sort_index()
+        full = g.reindex(range(g.index.min(), g.index.max() + 1))
+        missing = full["track_id"].isna()
+        gap_len = missing.groupby((~missing).cumsum()).transform("sum")
+        full[num] = full[num].interpolate(limit_area="inside")
+        other = [c for c in full.columns if c not in num]
+        full[other] = full[other].ffill()
+        full.loc[missing, "interpolated"] = True
+        full = full[~missing | (gap_len < stride)]
+        out.append(full.reset_index().rename(columns={"index": "frame"}))
+    out = pd.concat(out, ignore_index=True)
+    for c in ("track_id", "team"):
+        out[c] = out[c].astype(int)
+    out["interpolated"] = out["interpolated"].astype(bool)
+    return out
+
+
 def extract_generic(source: str, device: str, max_frames: int | None,
-                    pitch: tuple[float, float]) -> pd.DataFrame:
+                    pitch: tuple[float, float], out_dir: str, stride: int = 1,
+                    person_model_name: str = "yolo11x.pt",
+                    chunk_seconds: float = 60.0) -> pd.DataFrame:
     """For footage the broadcast-trained player model does not handle (youth,
     small-sided, closer cameras): a general person detector, kept to people
     standing on the pitch, and a team split that sets the referee and keepers
-    aside. Positions are scaled to the real pitch size."""
-    person_model = YOLO(str(paths.PERSON_MODEL)).to(device=device)
-    pitch_model = YOLO(paths.require(paths.PITCH_MODEL)).to(device=device)
-    ball_model = YOLO(paths.require(paths.BALL_MODEL)).to(device=device)
+    aside. Positions are scaled to the real pitch size.
+
+    The video is worked through in chunks saved under <out_dir>/chunks, so a
+    run that stops can be started again and carries on where it left off.
+    Frames where no pitch can be seen (close-ups, crowd) are skipped."""
+    import pickle
+    import time
+
     info = sv.VideoInfo.from_video_path(source)
     total = min(info.total_frames, max_frames or info.total_frames)
+    chunk_dir = os.path.join(out_dir, "chunks")
+    os.makedirs(chunk_dir, exist_ok=True)
+    settings = {"source": os.path.abspath(source), "stride": stride, "pitch": list(pitch),
+                "person_model": person_model_name, "chunk_seconds": chunk_seconds}
+    settings_path = os.path.join(chunk_dir, "settings.json")
+    if os.path.exists(settings_path):
+        with open(settings_path) as f:
+            if json.load(f) != settings:
+                raise SystemExit(f"{chunk_dir} holds chunks made with other settings; "
+                                 "use a new --out-dir or remove that folder")
+    else:
+        with open(settings_path, "w") as f:
+            json.dump(settings, f)
+
+    person_model = YOLO(str(paths.MODELS / person_model_name)).to(device=device)
+    pitch_model = YOLO(paths.require(paths.PITCH_MODEL)).to(device=device)
+    ball_model = YOLO(paths.require(paths.BALL_MODEL)).to(device=device)
     sx, sy = pitch[0] * 100 / CONFIG.length, pitch[1] * 100 / CONFIG.width
     state = {"t": None, "age": 10 ** 9}
+    keep_view = max(1, int(info.fps / stride))  # analysed frames a lost pitch view is kept
 
     def view(frame):
         """Fresh pitch mapping, plus the last good one for deciding who is on
@@ -242,7 +332,7 @@ def extract_generic(source: str, device: str, max_frames: int | None,
             state.update(t=t, age=0)
         else:
             state["age"] += 1
-        return t, (state["t"] if state["age"] <= info.fps else None)
+        return t, (state["t"] if state["age"] <= keep_view else None)
 
     def on_pitch(px, t, margin=200.0):  # template cm
         if t is None or len(px) == 0:
@@ -260,70 +350,111 @@ def extract_generic(source: str, device: str, max_frames: int | None,
         balls = balls[on_pitch(balls.get_anchors_coordinates(sv.Position.CENTER), gate)]
         return people, balls
 
-    crops = []
-    for frame in tqdm(sv.get_video_frames_generator(source, stride=10, end=total),
-                      desc="fitting teams"):
-        _, gate = view(frame)
-        crops += [c for c in get_crops(frame, detect(frame, gate)[0]) if c.size]
-    kits = KitColours()
-    kits.fit(crops)
+    kits_path = os.path.join(chunk_dir, "kits.pkl")
+    if os.path.exists(kits_path):
+        with open(kits_path, "rb") as f:
+            kits = pickle.load(f)
+    else:
+        crops = []
+        fit_stride = max(10, total // 240)
+        for frame in tqdm(sv.get_video_frames_generator(source, stride=fit_stride, end=total),
+                          total=total // fit_stride, desc="fitting teams"):
+            _, gate = view(frame)
+            if gate is not None:
+                crops += [c for c in get_crops(frame, detect(frame, gate)[0]) if c.size]
+        kits = KitColours()
+        kits.fit(crops)
+        with open(kits_path, "wb") as f:
+            pickle.dump(kits, f)
 
-    def ball_callback(image_slice: np.ndarray) -> sv.Detections:
+    def find_balls(frame) -> sv.Detections:
+        # the whole picture at 1280 px: as many balls found as with 640 px tiles
+        # on test footage, in under a third of the time
         return sv.Detections.from_ultralytics(
-            ball_model(image_slice, imgsz=640, verbose=False)[0])
+            ball_model(frame, imgsz=1280, verbose=False)[0])
 
-    slicer = sv.InferenceSlicer(callback=ball_callback, slice_wh=(640, 640),
-                                overlap_filter=sv.OverlapFilter.NONE)
-    ball_tracker = BallTracker(buffer_size=20)
-    tracker = sv.ByteTrack(minimum_consecutive_frames=3)
-    state.update(t=None, age=10 ** 9)
+    def run_chunk(k: int, first: int, last: int) -> pd.DataFrame:
+        ball_tracker = BallTracker(buffer_size=20)
+        tracker = sv.ByteTrack(minimum_consecutive_frames=3,
+                               frame_rate=max(1, int(info.fps / stride)))
+        state.update(t=None, age=10 ** 9)
+        rows = []
+        prev_small, id_base = None, k * CHUNK_IDS
+        id_top = id_base
+        frames = sv.get_video_frames_generator(source, start=first, end=last, stride=stride)
+        for n, frame in enumerate(frames):
+            i = first + n * stride
+            small = cv2.cvtColor(cv2.resize(frame, (64, 36)), cv2.COLOR_BGR2GRAY)
+            if is_cut(prev_small, small):  # new camera: nobody carries over
+                tracker.reset()
+                id_base = id_top
+                state.update(t=None, age=10 ** 9)
+            prev_small = small
+            t, gate = view(frame)
+            if gate is None:  # no pitch in the picture: close-up, crowd, graphics
+                continue
 
-    rows = []
-    frames = sv.get_video_frames_generator(source, end=total)
-    for i, frame in enumerate(tqdm(frames, total=total, desc="tracking")):
-        t, gate = view(frame)
+            def to_pitch(px: np.ndarray, t=t) -> np.ndarray:
+                if t is None or len(px) == 0:
+                    return np.full((len(px), 2), np.nan)
+                return t.transform_points(px) * np.array([sx, sy]) / 100.0
 
-        def to_pitch(px: np.ndarray) -> np.ndarray:
-            if t is None or len(px) == 0:
-                return np.full((len(px), 2), np.nan)
-            return t.transform_points(px) * np.array([sx, sy]) / 100.0
-
-        people, coco_balls = detect(frame, gate)
-        people = tracker.update_with_detections(people)
-        p_crops = get_crops(frame, people)
-        ok = np.array([c.size != 0 for c in p_crops], dtype=bool)
-        people = people[ok]
-        p_crops = [c for c in p_crops if c.size != 0]
-        teams = kits.predict(p_crops)
-        px = people.get_anchors_coordinates(sv.Position.BOTTOM_CENTER)
-        xy = to_pitch(px)
-        for j in range(len(people)):
-            rows.append((i, "player", int(people.tracker_id[j]), teams[j],
-                         xy[j, 0], xy[j, 1], px[j, 0], px[j, 1],
-                         float(people.confidence[j])))
-
-        balls = slicer(frame).with_nms(threshold=0.1)
-        balls = balls[on_pitch(balls.get_anchors_coordinates(sv.Position.CENTER), gate)]
-        coco_balls.class_id = np.zeros(len(coco_balls), dtype=int)
-        balls.class_id = np.zeros(len(balls), dtype=int)
-        coco_balls.tracker_id = None
-        ball = ball_tracker.update(sv.Detections.merge([balls, coco_balls]))
-        if len(ball):
-            px = ball.get_anchors_coordinates(sv.Position.BOTTOM_CENTER)
+            people, coco_balls = detect(frame, gate)
+            people = tracker.update_with_detections(people)
+            if len(people):
+                people.tracker_id = people.tracker_id + id_base
+                id_top = max(id_top, int(people.tracker_id.max()))
+            p_crops = get_crops(frame, people)
+            ok = np.array([c.size != 0 for c in p_crops], dtype=bool)
+            people = people[ok]
+            p_crops = [c for c in p_crops if c.size != 0]
+            teams = kits.predict(p_crops)
+            px = people.get_anchors_coordinates(sv.Position.BOTTOM_CENTER)
             xy = to_pitch(px)
-            rows.append((i, "ball", -1, -1, xy[0, 0], xy[0, 1], px[0, 0], px[0, 1],
-                         float(ball.confidence[0])))
+            for j in range(len(people)):
+                rows.append((i, "player", int(people.tracker_id[j]), teams[j],
+                             xy[j, 0], xy[j, 1], px[j, 0], px[j, 1],
+                             float(people.confidence[j])))
 
-    df = pd.DataFrame(rows, columns=[
-        "frame", "kind", "track_id", "team", "x_m", "y_m", "px_x", "px_y",
-        "confidence",
-    ])
+            balls = find_balls(frame).with_nms(threshold=0.1)
+            balls = balls[on_pitch(balls.get_anchors_coordinates(sv.Position.CENTER), gate)]
+            coco_balls.class_id = np.zeros(len(coco_balls), dtype=int)
+            balls.class_id = np.zeros(len(balls), dtype=int)
+            coco_balls.tracker_id = None
+            ball = ball_tracker.update(sv.Detections.merge([balls, coco_balls]))
+            if len(ball):
+                px = ball.get_anchors_coordinates(sv.Position.BOTTOM_CENTER)
+                xy = to_pitch(px)
+                rows.append((i, "ball", -1, -1, xy[0, 0], xy[0, 1], px[0, 0], px[0, 1],
+                             float(ball.confidence[0])))
+        return pd.DataFrame(rows, columns=COLUMNS)
+
+    per_chunk = max(stride, int(chunk_seconds * info.fps) // stride * stride)
+    starts = list(range(0, total, per_chunk))
+    parts, began, done_s = [], time.time(), 0.0
+    for k, first in enumerate(tqdm(starts, desc="tracking (chunks)")):
+        path = os.path.join(chunk_dir, f"{k:05d}.csv")
+        if os.path.exists(path):
+            parts.append(pd.read_csv(path))
+            continue
+        last = min(total, first + per_chunk)
+        part = run_chunk(k, first, last)
+        part.to_csv(path + ".tmp", index=False, float_format="%.3f")
+        os.replace(path + ".tmp", path)
+        parts.append(part)
+        done_s += (last - first) / info.fps
+    if done_s:
+        print(f"speed: {(time.time() - began) / done_s:.1f} s of computing per second of video")
+
+    df = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=COLUMNS)
     df["interpolated"] = False
+    df = split_tracks(df, info.fps, info.height)
     # a track that is mostly "other" (referee, keeper) stays out of the teams
     people = df["kind"] == "player"
     voted = df[people].groupby("track_id")["team"].agg(lambda s: s.mode().iloc[0])
     df.loc[people, "team"] = df.loc[people, "track_id"].map(voted).astype(int)
     df.loc[people & (df["team"] < 0), "kind"] = "referee"
+    df = densify(df, stride)
     df = fill_ball_gaps(df, total)
     df.insert(1, "time_s", df["frame"] / info.fps)
     return df.sort_values(["frame", "kind", "track_id"]).reset_index(drop=True)
@@ -430,7 +561,18 @@ def main(argv=None):
                     help="generic: youth / small-sided / closer cameras")
     ap.add_argument("--pitch", default="120x70",
                     help="real pitch length x width in metres, e.g. 65x45")
+    ap.add_argument("--stride", type=int, default=1,
+                    help="generic: analyse every Nth frame; quicker, but the tracker "
+                         "loses about a quarter of the players at 2")
+    ap.add_argument("--person-model", default="yolo11x.pt",
+                    help="generic: person detector; yolo11m.pt is faster, less exact")
+    ap.add_argument("--fast", action="store_true",
+                    help="generic: lighter person detector (yolo11m.pt), for long videos")
+    ap.add_argument("--chunk-seconds", type=float, default=60.0,
+                    help="generic: size of the pieces saved for resuming")
     a = ap.parse_args(argv)
+    if a.fast:
+        a.person_model = "yolo11m.pt"
     pitch = tuple(float(v) for v in a.pitch.lower().split("x"))
     PITCH[:] = pitch
 
@@ -438,7 +580,8 @@ def main(argv=None):
     fps = sv.VideoInfo.from_video_path(a.source).fps
     limit = int(a.max_seconds * fps) if a.max_seconds else None
     if a.detector == "generic":
-        df = extract_generic(a.source, a.device, limit, pitch)
+        df = extract_generic(a.source, a.device, limit, pitch, a.out_dir, a.stride,
+                             a.person_model, a.chunk_seconds)
     else:
         df = extract(a.source, a.device, limit)
     with open(os.path.join(a.out_dir, "meta.json"), "w") as f:
