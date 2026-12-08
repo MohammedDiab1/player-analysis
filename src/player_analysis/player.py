@@ -96,8 +96,8 @@ def label_ids(img: np.ndarray, df: pd.DataFrame, frame: int) -> np.ndarray:
 
 def pick(source: str, df: pd.DataFrame, fps: float, total: int) -> int:
     """Window with a time slider; click the player, then press Enter."""
-    win = "Click the player, then press Enter (Esc to cancel)"
-    state = {"frame": 0, "id": None, "dirty": True}
+    win = "Space: play/pause   Click: choose the player   Enter: confirm   Esc: cancel"
+    state = {"frame": 0, "id": None, "dirty": True, "play": True}
     cap = cv2.VideoCapture(source)
     H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -108,6 +108,7 @@ def pick(source: str, df: pd.DataFrame, fps: float, total: int) -> int:
 
     def on_click(event, x, y, *_):
         if event == cv2.EVENT_LBUTTONDOWN:
+            state["play"] = False
             found = nearest_player(df, state["frame"], x / view, y / view, H)
             if found is not None:
                 state.update(id=found, dirty=True)
@@ -117,7 +118,8 @@ def pick(source: str, df: pd.DataFrame, fps: float, total: int) -> int:
     cv2.setMouseCallback(win, on_click)
     while True:
         if state["dirty"]:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, state["frame"])
+            if int(cap.get(cv2.CAP_PROP_POS_FRAMES)) != state["frame"]:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, state["frame"])
             ok, img = cap.read()
             if ok:
                 img = label_ids(img, df, state["frame"])
@@ -126,7 +128,12 @@ def pick(source: str, df: pd.DataFrame, fps: float, total: int) -> int:
                                 cv2.FONT_HERSHEY_SIMPLEX, 1.6, GOLD, 4, cv2.LINE_AA)
                 cv2.imshow(win, cv2.resize(img, None, fx=view, fy=view))
             state["dirty"] = False
-        key = cv2.waitKey(30) & 0xFF
+        key = cv2.waitKey(max(1, int(1000 / fps))) & 0xFF
+        if key == 32:
+            state["play"] = not state["play"]
+        if state["play"]:
+            state.update(frame=(state["frame"] + 1) % total, dirty=True)
+            cv2.setTrackbarPos("frame", win, state["frame"])
         if key in (13, 10) and state["id"] is not None:
             break
         if key == 27:
