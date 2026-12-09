@@ -63,6 +63,67 @@ def ground_track(boxes: dict, cam: pd.DataFrame, width: int, fps: float,
     return out.dropna(subset=["x", "y"])
 
 
+def horizon(people: pd.DataFrame, frame_height: int, total: int) -> tuple[float, np.ndarray]:
+    """Where the horizon sits in each frame, from the people in it: the further
+    away someone stands, the smaller they are and the higher their feet appear.
+    Returns (camera height as a multiple of a person's height, horizon row per frame)."""
+    ok = (people["y1"] < frame_height - 6) & (people["y1"] - people["y0"] > 20)
+    d = people[ok]
+    tall = (d["y1"] - d["y0"]).to_numpy()
+    feet = d["y1"].to_numpy()
+    frames = d["frame"].to_numpy()
+    slopes = []
+    for f in np.unique(frames)[::10]:
+        m = (frames >= f) & (frames < f + 10)
+        if m.sum() >= 12 and np.ptp(tall[m]) > 40:
+            slopes.append(np.polyfit(tall[m], feet[m], 1)[0])
+    ratio = float(np.median(slopes)) if slopes else 1.3
+    row = pd.Series(feet - ratio * tall).groupby(frames).median().reindex(range(total))
+    row = row.rolling(21, center=True, min_periods=1).median().interpolate(limit_direction="both")
+    return ratio, row.to_numpy()
+
+
+def ground_point(x, y, frame, yaw, hor, ratio, height_m, width) -> np.ndarray | None:
+    """A point on the ground in the picture -> metres (same frame as ground_track)."""
+    focal = FOCAL_PX_AT_1920 * width / 1920
+    below = y - hor[frame]
+    if below < 8:
+        return None  # at or above the horizon: not the ground
+    depth = focal * ratio * height_m / below
+    off = np.arctan((x - width / 2) / focal)
+    reach = depth / np.cos(off)
+    return np.array([reach * np.sin(yaw[frame] + off), reach * np.cos(yaw[frame] + off)])
+
+
+def fit_pitch(corners: list, goals: list) -> dict | None:
+    """Rectangle for the pitch from marked corners (4) or goals (2)."""
+    c = np.array(corners, float)
+    g = np.array(goals, float)
+    if len(c) >= 4:
+        c = c[:4]
+        mid = c.mean(axis=0)
+        c = c[np.argsort(np.arctan2(*(c - mid).T[::-1]))]      # around the centre
+        e = [c[(i + 1) % 4] - c[i] for i in range(4)]
+        a_len = (np.linalg.norm(e[0]) + np.linalg.norm(e[2])) / 2
+        b_len = (np.linalg.norm(e[1]) + np.linalg.norm(e[3])) / 2
+        a_dir, b_dir = e[0] - e[2], e[1] - e[3]
+        if len(g) >= 2:        # goals say which way is "along"
+            along = g[1] - g[0]
+            long_is_a = abs(a_dir @ along) >= abs(b_dir @ along)
+        else:
+            long_is_a = a_len >= b_len
+        axis = a_dir if long_is_a else b_dir
+        length, wide = (a_len, b_len) if long_is_a else (b_len, a_len)
+        return {"centre": mid, "axis": axis / np.linalg.norm(axis), "length": float(length),
+                "width": float(wide), "from": "corners"}
+    if len(g) >= 2:
+        axis = g[1] - g[0]
+        length = float(np.linalg.norm(axis))
+        return {"centre": (g[0] + g[1]) / 2, "axis": axis / length, "length": length,
+                "width": 0.65 * length, "from": "goals"}
+    return None
+
+
 def pitch_axis(track: pd.DataFrame) -> np.ndarray:
     """Direction the play mostly runs along: the longest spread of positions."""
     xy = track[["x", "y"]].to_numpy() - track[["x", "y"]].to_numpy().mean(axis=0)

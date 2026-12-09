@@ -26,11 +26,13 @@ OUT = Path(os.environ.get("PLAYER_ANALYSIS_OUT", paths.REPO / "out"))
 STATIC = Path(__file__).parent / "static"
 OUTCOMES = ["good pass", "bad pass", "lost ball", "dribble", "shot", "not a touch"]
 DECISIONS = ["good decision", "better option"]
+RESULTS = ["goal", "assist", "dangerous attack"]
 FILES = {"proxy.mp4": "video/mp4"}
 
 app = FastAPI(title="player-analysis")
 _people: dict = {}
 _jobs: dict = {}
+_geometry: dict = {}
 _work = threading.Lock()   # one heavy job at a time
 
 
@@ -74,6 +76,38 @@ def path_of(pid: str) -> dict:
 
 def marks_key(marks: list) -> str:
     return json.dumps(marks, sort_keys=True)
+
+
+def geometry(pid: str) -> dict:
+    """Camera pan and horizon per frame, for turning picture points into ground points."""
+    import numpy as np
+
+    d = folder(pid)
+    meta = read(d / "project.json", {})
+    people = people_of(pid)
+    if not (d / "camera.csv").exists():
+        sideline.camera_motion(meta["source"], people.frames).to_csv(
+            d / "camera.csv", index=False, float_format="%.2f")
+    cam = pd.read_csv(d / "camera.csv")
+    focal = sideline.FOCAL_PX_AT_1920 * meta["width"] / 1920
+    yaw = -(cam["dx"].cumsum() / focal).to_numpy()
+    stamp = (d / "people.csv").stat().st_mtime
+    if pid not in _geometry or _geometry[pid][0] != stamp:
+        _geometry[pid] = (stamp, sideline.horizon(people.df, meta["height"], len(yaw)))
+    ratio, hor = _geometry[pid][1]
+    return {"focal": focal, "yaw": yaw, "hor": np.asarray(hor), "ratio": ratio,
+            "height_m": meta.get("height_m", 1.45), "width": meta["width"]}
+
+
+def marked_pitch(pid: str, geo: dict):
+    pts = read(folder(pid) / "pitch.json", [])
+    world = {"corner": [], "goal": []}
+    for p in pts:
+        w = sideline.ground_point(p["x"], p["y"], p["frame"], geo["yaw"], geo["hor"],
+                                  geo["ratio"], geo["height_m"], geo["width"])
+        if w is not None:
+            world[p["kind"]].append(w)
+    return sideline.fit_pitch(world["corner"], world["goal"]), world
 
 
 # ------------------------------------------------------------------ jobs
@@ -173,12 +207,27 @@ def analyse(pid: str, say) -> None:
     if basis[1][1] < 0:  # and the far side of the pitch at the top
         basis[1] = -basis[1]
 
+    pitch, marked = marked_pitch(pid, geometry(pid))
+    if pitch:  # the user marked the real pitch: draw everything on it
+        centre = pitch["centre"]
+        along = pitch["axis"] if pitch["axis"][0] >= 0 else -pitch["axis"]
+        across = np.array([-along[1], along[0]])
+        if across[1] < 0:
+            across = -across
+        basis = np.array([along, across])
+
     def turn(xy):
         return (np.asarray(xy, float) - centre) @ basis.T
 
-    both = np.vstack([turn(near), turn(mine)]) if len(near) else turn(mine)
-    lo = np.minimum(np.percentile(both, 4, axis=0), np.percentile(turn(mine), 0.5, axis=0)) - 2
-    hi = np.maximum(np.percentile(both, 96, axis=0), np.percentile(turn(mine), 99.5, axis=0)) + 2
+    if pitch:
+        hi = np.array([pitch["length"] / 2, pitch["width"] / 2])
+        lo = -hi
+    else:
+        both = np.vstack([turn(near), turn(mine)]) if len(near) else turn(mine)
+        lo = np.minimum(np.percentile(both, 4, axis=0),
+                        np.percentile(turn(mine), 0.5, axis=0)) - 2
+        hi = np.maximum(np.percentile(both, 96, axis=0),
+                        np.percentile(turn(mine), 99.5, axis=0)) + 2
 
     runs = sideline.runs(track, fps, basis[0])
     moments_found = sideline.ball_moments(ball, fps)
@@ -188,13 +237,15 @@ def analyse(pid: str, say) -> None:
         frame = int((s + e) // 2)
         was = next((m for m in old if m["source"] == "auto" and abs(m["frame"] - frame) <= fps), {})
         moments.append({"frame": frame, "source": "auto", "outcome": was.get("outcome"),
-                        "decision": was.get("decision")})
+                        "decision": was.get("decision"), "result": was.get("result")})
     write(d / "moments.json", sorted(moments, key=lambda m: m["frame"]))
 
     pts = turn(mine)
     frames = track.index.to_numpy()
     board = {
         "pitch": [round(float(v), 2) for v in (*lo, *hi)],
+        "pitch_from": pitch["from"] if pitch else "estimate",
+        "goals": [[round(float(v), 2) for v in turn(g)] for g in marked["goal"]],
         "camera": [round(float(v), 2) for v in turn([0.0, 0.0])],
         "frames": [int(f) for f in frames[::2]],
         "points": [[round(float(x), 2), round(float(y), 2)] for x, y in pts[::2]],
@@ -210,7 +261,7 @@ def analyse(pid: str, say) -> None:
     write(d / "board.json", board)
 
     known = max(1, int(track["speed"].notna().sum()))
-    meta["analysed_marks"] = marks_key(marks)
+    meta["analysed_marks"] = marks_key(marks) + marks_key(read(d / "pitch.json", []))
     meta["movement"] = {
         "followed_s": round(len(track) / fps),
         "distance_m": round(float(track["step"].sum())),
@@ -276,6 +327,9 @@ def summary(moments: list) -> dict:
         "shots": sum(m.get("outcome") == "shot" for m in moments),
         "good_decisions": sum(m.get("decision") == "good decision" for m in moments),
         "better_options": sum(m.get("decision") == "better option" for m in moments),
+        "goals": sum(m.get("result") == "goal" for m in moments),
+        "assists": sum(m.get("result") == "assist" for m in moments),
+        "dangerous_attacks": sum(m.get("result") == "dangerous attack" for m in moments),
     }
 
 
@@ -296,8 +350,9 @@ def project(pid: str):
         "movement": meta.get("movement"),
         "board": read(d / "board.json", None),
         "stale": bool(marks) and "analysed_marks" in meta
-        and meta["analysed_marks"] != marks_key(marks),
-        "outcomes": OUTCOMES, "decisions": DECISIONS, "job": _jobs.get(pid),
+        and meta["analysed_marks"] != marks_key(marks) + marks_key(read(d / "pitch.json", [])),
+        "pitch_points": read(d / "pitch.json", []),
+        "outcomes": OUTCOMES, "decisions": DECISIONS, "results": RESULTS, "job": _jobs.get(pid),
     }
 
 
@@ -348,6 +403,63 @@ def remove_marks(pid: str, all: bool = False):
     return {"ok": True}
 
 
+class PitchPoint(BaseModel):
+    frame: int
+    x: float
+    y: float
+    kind: str
+
+
+@app.post("/api/projects/{pid}/pitch")
+def add_pitch_point(pid: str, body: PitchPoint):
+    d = folder(pid)
+    if body.kind not in ("corner", "goal"):
+        raise HTTPException(400, "unknown kind")
+    geo = geometry(pid)
+    if sideline.ground_point(body.x, body.y, body.frame, geo["yaw"], geo["hor"], geo["ratio"],
+                             geo["height_m"], geo["width"]) is None:
+        return {"ok": False}
+    pts = read(d / "pitch.json", [])
+    if sum(p["kind"] == body.kind for p in pts) >= (4 if body.kind == "corner" else 2):
+        return {"ok": False, "full": True}
+    write(d / "pitch.json", pts + [body.model_dump()])
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{pid}/pitch")
+def remove_pitch_points(pid: str, all: bool = False):
+    d = folder(pid)
+    pts = read(d / "pitch.json", [])
+    write(d / "pitch.json", [] if all else pts[:-1])
+    return {"ok": True}
+
+
+@app.get("/api/projects/{pid}/pitch")
+def pitch_overlay(pid: str):
+    """What the page needs to draw the marked pitch back over the video."""
+    import numpy as np
+
+    geo = geometry(pid)
+    pitch, world = marked_pitch(pid, geo)
+    lines = []
+    if pitch:
+        a, c = pitch["axis"], pitch["centre"]
+        b = np.array([-a[1], a[0]])
+        hl, hw = pitch["length"] / 2, pitch["width"] / 2
+
+        def at(u, v):
+            return [round(float(t), 2) for t in c + a * u + b * v]
+
+        box = [at(-hl, -hw), at(hl, -hw), at(hl, hw), at(-hl, hw)]
+        lines = [[box[i], box[(i + 1) % 4]] for i in range(4)] + [[at(0, -hw), at(0, hw)]]
+    return {"focal": geo["focal"], "camera_m": round(geo["ratio"] * geo["height_m"], 2),
+            "yaw": [round(float(v), 4) for v in geo["yaw"]],
+            "hor": [round(float(v), 1) for v in geo["hor"]],
+            "points": [[round(float(t), 2) for t in w] for k in world for w in world[k]],
+            "lines": lines, "size": [round(pitch["length"], 1), round(pitch["width"], 1)]
+            if pitch else None, "from": pitch["from"] if pitch else None}
+
+
 class Settings(BaseModel):
     player: str | None = None
     height_m: float | None = None
@@ -377,6 +489,7 @@ class Moment(BaseModel):
     frame: int | None = None
     outcome: str | None = None
     decision: str | None = None
+    result: str | None = None
 
 
 @app.post("/api/projects/{pid}/moments")
@@ -400,7 +513,9 @@ def tag_moment(pid: str, index: int, body: Moment):
         raise HTTPException(400, "unknown outcome")
     if "decision" in sent and sent["decision"] not in (*DECISIONS, None):
         raise HTTPException(400, "unknown decision")
-    for key in ("outcome", "decision"):
+    if "result" in sent and sent["result"] not in (*RESULTS, None):
+        raise HTTPException(400, "unknown result")
+    for key in ("outcome", "decision", "result"):
         if key in sent:
             moments[index][key] = sent[key]
     write(d / "moments.json", moments)

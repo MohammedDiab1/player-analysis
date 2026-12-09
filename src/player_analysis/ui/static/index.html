@@ -111,7 +111,7 @@
       <div id="tiles"></div>
       <div id="boardbox"><canvas id="board"></canvas><div id="tip" class="hidden"></div></div>
       <div id="pace"></div>
-      <div class="note">Positions are estimated from the player's size in the picture and the camera's panning, so they are good to a few metres. The pitch outline is fitted around where the players moved; it is not measured. Click a run or a numbered moment to watch it.</div>
+      <div class="note">Positions are estimated from the player's size in the picture and the camera's panning, so they are good to a few metres. Dashes flow in the direction of each run; the gold dot is the player at the current moment of the video. Tag how a moment ended (goal, assist, dangerous attack) on the On the ball tab and it is shown on the board. Click a run or a numbered moment to watch it.</div>
     </div>
   </div>
 </main>
@@ -136,6 +136,15 @@
       <button id="reset">Choose another player</button>
     </div>
     <div class="note">Pause, then click the player in the video. Where the gold marker later leaves them or disappears, pause there and click them again.</div>
+    <h2>Pitch</h2>
+    <div class="note" id="pitchinfo"></div>
+    <div class="row">
+      <button id="pcorner">Mark corners</button>
+      <button id="pgoal">Mark goals</button>
+      <button id="pundo">Undo</button>
+      <button id="pclear">Clear</button>
+    </div>
+    <div class="note">So the board shows the real pitch: pause where a corner of the pitch is in view and click it on the ground, for all four corners (each can be at a different moment). Goals are optional: click the middle of each goal line. The pitch is then drawn in blue over the video so you can check it lines up.</div>
     <h2>Analysis</h2>
     <button class="primary" id="analyse">Run analysis</button>
     <div id="job" class="note"></div>
@@ -157,7 +166,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), ctx = c.getContext('2d');
-let P = null, path = new Map(), paused = [], poll = null, currentMoment = -1;
+let P = null, path = new Map(), paused = [], poll = null, currentMoment = -1, G = null, pitchMode = null;
 
 const api = async (url, method = 'GET', body) => {
   const r = await fetch(url, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
@@ -196,7 +205,7 @@ async function open(id) {
   if (v.dataset.id !== id) { v.src = `/api/projects/${id}/file/proxy.mp4`; v.dataset.id = id; }
   c.width = P.width; c.height = P.height;
   $('pname').value = P.player; $('pheight').value = P.height_m;
-  await loadPath();
+  await loadPath(); await loadPitch();
   renderSide();
   if (P.job && P.job.state === 'running') watchJob();
 }
@@ -204,7 +213,21 @@ async function open(id) {
 async function refresh() {       // reload everything except the video element
   const id = P.id;
   P = await api(`/api/projects/${id}`);
-  await loadPath(); renderSide();
+  await loadPath(); await loadPitch(); renderSide();
+}
+
+async function loadPitch() {
+  G = await api(`/api/projects/${P.id}/pitch`);
+  const pts = P.pitch_points, nc = pts.filter(p => p.kind === 'corner').length, ng = pts.filter(p => p.kind === 'goal').length;
+  $('pitchinfo').innerHTML = G.size
+    ? `Pitch set from your ${G.from}: about <b>${G.size[0]} × ${G.size[1]} m</b>. ${nc}/4 corners, ${ng}/2 goals marked.`
+    : `Not set: the board shows an estimated pitch. ${nc}/4 corners, ${ng}/2 goals marked.`;
+  $('pcorner').classList.toggle('primary', pitchMode === 'corner'); $('pgoal').classList.toggle('primary', pitchMode === 'goal');
+  draw();
+}
+function project(w, f) {        // ground point in metres -> picture, for the current frame
+  const th = G.yaw[f], xc = w[0] * Math.cos(th) - w[1] * Math.sin(th), zc = w[0] * Math.sin(th) + w[1] * Math.cos(th);
+  return zc < 1.5 ? null : [c.width / 2 + G.focal * xc / zc, G.hor[f] + G.focal * G.camera_m / zc];
 }
 
 async function loadPath() {
@@ -246,6 +269,15 @@ function draw() {
     ctx.fillStyle = 'rgba(16,20,28,.9)'; ctx.fillRect(cx - w / 2, y0 - 72, w, 34);
     ctx.fillStyle = '#ffc828'; ctx.fillText(name, cx, y0 - 47);
   }
+  if (G && f < G.yaw.length) {
+    ctx.strokeStyle = 'rgba(70,225,255,.95)'; ctx.lineWidth = 4; ctx.lineJoin = 'round';
+    for (const [a, b] of G.lines) {
+      ctx.beginPath(); let pen = false;
+      for (let i = 0; i <= 32; i++) { const q = project([a[0] + (b[0] - a[0]) * i / 32, a[1] + (b[1] - a[1]) * i / 32], f); if (!q) { pen = false; continue; } pen ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); pen = true; }
+      ctx.stroke();
+    }
+    for (const w of G.points) { const q = project(w, f); if (!q) continue; ctx.fillStyle = '#46e1ff'; ctx.strokeStyle = '#0c1016'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(q[0], q[1], 11, 0, 7); ctx.fill(); ctx.stroke(); }
+  }
   if (v.paused) {
     ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2;
     for (const b of paused) ctx.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
@@ -275,6 +307,15 @@ c.onclick = async e => {
   if (!v.paused) { v.pause(); return; }
   const r = c.getBoundingClientRect();
   const x = (e.clientX - r.left) * c.width / r.width, y = (e.clientY - r.top) * c.height / r.height;
+  if (pitchMode) {
+    const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: pitchMode});
+    if (!res.ok) { $('hint').textContent = res.full ? `All ${pitchMode}s are already marked. Use Undo or Clear to change them.` : 'That point is not on the ground. Click where the corner touches the grass.'; return; }
+    await refresh();
+    const n = P.pitch_points.filter(p => p.kind === pitchMode).length, need = pitchMode === 'corner' ? 4 : 2;
+    $('hint').textContent = n < need ? `${pitchMode} ${n} of ${need} marked. Find the next one and click it.` : `All ${need} ${pitchMode}s marked. Check the blue lines against the real pitch.`;
+    if (n >= need) { pitchMode = null; loadPitch(); if (P.board) $('analyse').click(); }
+    return;
+  }
   const res = await api(`/api/projects/${P.id}/marks`, 'POST', {frame: frameAt(v.currentTime), x, y});
   if (!res.ok) { $('hint').textContent = 'Nobody found at that spot. Click inside one of the white boxes.'; return; }
   $('hint').textContent = 'Marked. Play on and check the gold marker stays on them.';
@@ -282,6 +323,10 @@ c.onclick = async e => {
 };
 $('undo').onclick = async () => { await api(`/api/projects/${P.id}/marks`, 'DELETE'); refresh(); };
 $('reset').onclick = async () => { await api(`/api/projects/${P.id}/marks?all=true`, 'DELETE'); refresh(); };
+const setMode = m => { pitchMode = pitchMode === m ? null : m; if (pitchMode) { v.pause(); $('hint').textContent = `Marking ${m}s: pause where one is in view and click it on the ground.`; } loadPitch(); };
+$('pcorner').onclick = () => setMode('corner'); $('pgoal').onclick = () => setMode('goal');
+$('pundo').onclick = async () => { await api(`/api/projects/${P.id}/pitch`, 'DELETE'); refresh(); };
+$('pclear').onclick = async () => { await api(`/api/projects/${P.id}/pitch?all=true`, 'DELETE'); refresh(); };
 const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45});
 $('pname').onchange = saveSettings; $('pheight').onchange = saveSettings; $('pname').oninput = draw;
 
@@ -315,6 +360,7 @@ function renderSide() {
     [`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'correct passes'], [acc, 'pass accuracy'],
     [s.lost_ball, 'ball lost'], [s.moments, 'moments on the ball'],
     [s.good_decisions, 'good decisions'], [s.better_options, 'better option available'],
+    [`${s.goals} / ${s.assists}`, 'goals / assists'], [s.dangerous_attacks, 'dangerous attacks'],
   ].map(([a, b]) => `<div class="stat"><b>${a}</b><span>${b}</span></div>`).join('')
     + (s.untagged ? `<div class="note warn" style="grid-column:1/3">${s.untagged} moment${s.untagged > 1 ? 's' : ''} not tagged yet.</div>` : '');
   const box = $('moments'); box.innerHTML = '';
@@ -333,7 +379,11 @@ function renderSide() {
     const dd = document.createElement('div'); dd.className = 'chips';
     for (const t of P.decisions) dd.appendChild(chip(t, m.decision === t, t === 'good decision' ? 'good' : '',
       async () => { await api(`/api/projects/${P.id}/moments/${i}`, 'POST', {decision: m.decision === t ? null : t}); refresh(); }));
-    d.append(o, dd); box.appendChild(d);
+    const rr = document.createElement('div'); rr.className = 'chips';
+    const lab = document.createElement('small'); lab.textContent = 'ended with:'; lab.style.cssText = 'color:var(--muted);align-self:center;margin-right:2px'; rr.appendChild(lab);
+    for (const t of P.results) rr.appendChild(chip(t, m.result === t, '',
+      async () => { await api(`/api/projects/${P.id}/moments/${i}`, 'POST', {result: m.result === t ? null : t}); refresh(); }));
+    d.append(o, dd, rr); box.appendChild(d);
   });
   if (!P.moments.length) box.innerHTML = '<div class="note">None yet. Run the analysis on the Player tab, or add moments yourself.</div>';
 
@@ -355,13 +405,16 @@ $('add').onclick = async () => {
 const RUN_C = {'straight, along the pitch':'#46e1ff', 'diagonal':'#ffc828', 'straight, across the pitch':'#5ae678', 'curved':'#ff82c8'};
 const RUN_NAME = {'straight, along the pitch':'Straight run along the pitch', 'diagonal':'Diagonal run', 'straight, across the pitch':'Straight run across the pitch', 'curved':'Curved run'};
 const bc = $('board'), bx = bc.getContext('2d');
-let hits = [];
+let hits = [], BV = null;
+const RESULT_BADGE = {'goal': ['GOAL', '#ffc828'], 'assist': ['ASSIST', '#46e1ff'], 'dangerous attack': ['DANGER', '#ff8a3c']};
 ['heat','runs','ball','path'].forEach(k => $('L-' + k).onchange = renderBoard);
 
 function renderBoard() {
   const B = P.board, mv = P.movement, s = P.summary;
   $('boardnote').innerHTML = !B ? 'Mark a player and run the analysis (Player tab) to fill the board.'
-    : P.stale ? '<span class="warn">Marks changed since this analysis. Run it again to update the board.</span>' : '';
+    : P.stale ? '<span class="warn">Marks changed since this analysis. Run it again to update the board.</span>'
+    : B.pitch_from === 'estimate' ? '<span class="warn">The pitch here is only an estimate drawn around where the players moved, so the lines are not in their real place. Mark the pitch on the Player tab to fix this.</span>'
+    : `Pitch from your marked ${B.pitch_from}.`;
   $('boardbox').classList.toggle('hidden', !B); $('tiles').classList.toggle('hidden', !B); $('pace').classList.toggle('hidden', !B);
   if (!B) return;
   const nruns = Object.values(mv.runs).reduce((a, b) => a + b, 0);
@@ -388,9 +441,9 @@ function renderBoard() {
   const boxD = L * .15, boxW = Wd * .55, goalW = Math.min(5, Wd * .2);
   for (const side of [0, 1]) {
     const x0 = side ? hix - boxD : lox;
-    bx.strokeRect(X(x0), Y(loy + Wd / 2 + boxW / 2), boxD * k, boxW * k);
+    if (B.pitch_from !== 'estimate') bx.strokeRect(X(x0), Y(loy + Wd / 2 + boxW / 2), boxD * k, boxW * k);
     const gx = side ? hix : lox - 1.2;
-    bx.lineWidth = 4; bx.strokeRect(X(gx), Y(loy + Wd / 2 + goalW / 2), 1.2 * k, goalW * k); bx.lineWidth = 2.5;
+    if (B.pitch_from !== 'estimate') { bx.lineWidth = 4; bx.strokeRect(X(gx), Y(loy + Wd / 2 + goalW / 2), 1.2 * k, goalW * k); bx.lineWidth = 2.5; }
   }
   // heat map
   if ($('L-heat').checked) {
@@ -435,6 +488,7 @@ function renderBoard() {
     pill(`${Math.round(r.length_m)} m`, (x0 + x1) / 2, (y0 + y1) / 2 - 13, col);
     hits.push({x: (x0 + x1) / 2, y: (y0 + y1) / 2, x0, y0, x1, y1, frame: r.frame, text: `${RUN_NAME[r.kind]} · ${r.length_m} m · up to ${r.top_kmh} km/h · at ${mmss(timeOf(r.frame))}`});
   });
+  for (const gpt of (B.goals || [])) { bx.fillStyle = '#46e1ff'; bx.beginPath(); bx.arc(X(gpt[0]), Y(gpt[1]), 6, 0, 7); bx.fill(); }
   if ($('L-ball').checked) P.moments.forEach((m, i) => {
     if (m.outcome === 'not a touch') return;
     let j = 0, best = 1e9; B.frames.forEach((f, q) => { const d = Math.abs(f - m.frame); if (d < best) { best = d; j = q; } });
@@ -443,14 +497,15 @@ function renderBoard() {
     bx.fillStyle = 'rgba(8,12,18,.9)'; bx.beginPath(); bx.arc(x, y, 14, 0, 7); bx.fill();
     bx.strokeStyle = col; bx.lineWidth = 3; bx.beginPath(); bx.arc(x, y, 12.5, 0, 7); bx.stroke();
     bx.fillStyle = col; bx.font = '700 13px -apple-system, sans-serif'; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText(i + 1, x, y + .5);
-    hits.push({x, y, r: 16, frame: m.frame, back: 2.5, text: `On the ball #${i + 1} · ${m.outcome || 'not tagged yet'} · at ${mmss(timeOf(m.frame))}`});
+    if (m.result) pill(RESULT_BADGE[m.result][0], x, y - 26, RESULT_BADGE[m.result][1]);
+    hits.push({x, y, r: 16, frame: m.frame, back: 2.5, idx: j, moment: true, text: `On the ball #${i + 1} · ${m.outcome || 'not tagged yet'}${m.result ? ' · ended with ' + m.result : ''} · at ${mmss(timeOf(m.frame))}`});
   });
   // labels on the board itself
   bx.font = '600 12px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.7)'; bx.textAlign = 'center'; bx.textBaseline = 'middle';
   bx.fillText('FAR SIDE', W / 2, Y(hiy) - 12); bx.fillText('CAMERA SIDE', W / 2, Y(loy) + 13);
   // legend
   const items = Object.entries(mv.runs).map(([kind, c]) => [RUN_C[kind], `${c} × ${RUN_NAME[kind].toLowerCase()}`]);
-  const lw = 268, lh = 62 + items.length * 20 + 26, lx = W - lw - 14, ly = 14;
+  const lw = 268, lh = 62 + items.length * 20 + 48, lx = W - lw - 14, ly = 14;
   bx.fillStyle = 'rgba(12,16,22,.86)'; bx.beginPath(); bx.roundRect(lx, ly, lw, lh, 10); bx.fill();
   bx.textAlign = 'left'; bx.fillStyle = '#8e9bb0'; bx.font = '600 11px -apple-system, sans-serif'; bx.fillText('TIME SPENT', lx + 12, ly + 16);
   const g = bx.createLinearGradient(lx + 12, 0, lx + lw - 12, 0); [[0, '#2878ff'], [.35, '#3cdcaa'], [.6, '#ffdc3c'], [.82, '#ff8228'], [1, '#eb2828']].forEach(([t, c]) => g.addColorStop(t, c));
@@ -459,10 +514,46 @@ function renderBoard() {
   let yy = ly + 66;
   for (const [c, t] of items) { bx.strokeStyle = c; bx.lineWidth = 3.5; bx.beginPath(); bx.moveTo(lx + 12, yy); bx.lineTo(lx + 34, yy); bx.stroke(); bx.fillStyle = '#e8edf4'; bx.font = '12px -apple-system, sans-serif'; bx.fillText(t, lx + 42, yy + .5); yy += 20; }
   bx.strokeStyle = '#fff'; bx.lineWidth = 2; bx.beginPath(); bx.arc(lx + 23, yy + 2, 8, 0, 7); bx.stroke(); bx.fillStyle = '#e8edf4'; bx.fillText('moment on the ball (number = order)', lx + 42, yy + 2.5);
+  bx.fillStyle = '#ffc828'; bx.beginPath(); bx.arc(lx + 23, yy + 24, 6, 0, 7); bx.fill(); bx.fillStyle = '#e8edf4'; bx.fillText('the player now (follows the video)', lx + 42, yy + 24.5);
   // scale
   bx.strokeStyle = '#fff'; bx.lineWidth = 2.5; bx.beginPath(); bx.moveTo(16, H - 16); bx.lineTo(16 + 10 * k, H - 16); bx.stroke();
   bx.fillStyle = '#e8edf4'; bx.font = '12px -apple-system, sans-serif'; bx.textAlign = 'left'; bx.fillText('10 m', 22 + 10 * k, H - 16);
+  // keep the finished picture; the moving parts are drawn over it every frame
+  const still = document.createElement('canvas'); still.width = bc.width; still.height = bc.height; still.getContext('2d').drawImage(bc, 0, 0);
+  BV = {X, Y, k, W, H, dpr, still, fps: (P.times.length - 1) / P.times[P.times.length - 1]};
 }
+function animateBoard(ts) {
+  requestAnimationFrame(animateBoard);
+  if (!BV || !P || !P.board || $('boardbox').classList.contains('hidden')) return;
+  const B = P.board, {X, Y, dpr, still, fps} = BV;
+  bx.setTransform(1, 0, 0, 1, 0, 0); bx.drawImage(still, 0, 0); bx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const flow = -(ts / 28) % 22;
+  // runs: dashes flow from where the run starts to where it ends
+  bx.lineCap = 'round';
+  for (const h of hits) if (!h.r) { bx.strokeStyle = 'rgba(255,255,255,.95)'; bx.lineWidth = 2; bx.setLineDash([5, 17]); bx.lineDashOffset = flow; bx.beginPath(); bx.moveTo(h.x0, h.y0); bx.lineTo(h.x1, h.y1); bx.stroke(); }
+  // each moment on the ball: the path that led to it, flowing into the numbered circle
+  for (const h of hits) if (h.moment) {
+    const from = B.frames[h.idx] - 4 * fps; let i = h.idx; while (i > 0 && B.frames[i - 1] >= from && B.frames[i] - B.frames[i - 1] < 14) i--;
+    if (h.idx - i < 3) continue;
+    bx.strokeStyle = 'rgba(255,200,40,.95)'; bx.lineWidth = 2.5; bx.setLineDash([7, 9]); bx.lineDashOffset = flow; bx.beginPath();
+    for (let q = i; q <= h.idx; q++) q === i ? bx.moveTo(X(B.points[q][0]), Y(B.points[q][1])) : bx.lineTo(X(B.points[q][0]), Y(B.points[q][1]));
+    bx.stroke();
+  }
+  bx.setLineDash([]);
+  // the player right now, in step with the video
+  const f = frameAt(v.currentTime); let lo = 0, hi = B.frames.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (B.frames[m] < f) lo = m + 1; else hi = m; }
+  if (Math.abs(B.frames[lo] - f) <= 8) {
+    let i = lo; while (i > 0 && B.frames[i - 1] >= f - 5 * fps && B.frames[i] - B.frames[i - 1] < 14) i--;
+    for (let q = i + 1; q <= lo; q++) { const a = (q - i) / (lo - i + 1); bx.strokeStyle = `rgba(255,255,255,${a})`; bx.lineWidth = 1.5 + 3.5 * a; bx.beginPath(); bx.moveTo(X(B.points[q - 1][0]), Y(B.points[q - 1][1])); bx.lineTo(X(B.points[q][0]), Y(B.points[q][1])); bx.stroke(); }
+    const x = X(B.points[lo][0]), y = Y(B.points[lo][1]), pulse = (ts / 900) % 1;
+    bx.strokeStyle = `rgba(255,200,40,${1 - pulse})`; bx.lineWidth = 2.5; bx.beginPath(); bx.arc(x, y, 9 + 16 * pulse, 0, 7); bx.stroke();
+    bx.fillStyle = '#ffc828'; bx.strokeStyle = '#0c1016'; bx.lineWidth = 3; bx.beginPath(); bx.arc(x, y, 8, 0, 7); bx.fill(); bx.stroke();
+    const name = ($('pname').value || 'PLAYER') + ' now'; bx.font = '600 12px -apple-system, sans-serif'; const w = bx.measureText(name).width + 12;
+    bx.fillStyle = 'rgba(12,16,22,.9)'; bx.beginPath(); bx.roundRect(x - w / 2, y + 14, w, 20, 10); bx.fill(); bx.fillStyle = '#ffc828'; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText(name, x, y + 24.5);
+  }
+}
+requestAnimationFrame(animateBoard);
 function hitAt(e) {
   const r = bc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   let best = null, bd = 1e9;
