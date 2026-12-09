@@ -95,8 +95,16 @@ def ground_point(x, y, frame, yaw, hor, ratio, height_m, width) -> np.ndarray | 
     return np.array([reach * np.sin(yaw[frame] + off), reach * np.cos(yaw[frame] + off)])
 
 
-def fit_pitch(corners: list, goals: list) -> dict | None:
-    """Rectangle for the pitch from marked corners (4) or goals (2)."""
+# length, width, penalty-area depth and width, goal width, centre-circle radius (metres)
+FORMATS = {5: (37.0, 27.0, 6.0, 14.0, 3.66, 3.0), 7: (55.0, 37.0, 9.1, 16.5, 3.66, 5.5),
+           9: (73.0, 46.0, 11.9, 29.3, 4.88, 6.4), 11: (100.0, 64.0, 16.5, 40.3, 7.32, 9.15)}
+
+
+def fit_pitch(corners: list, goals: list, players: int = 7) -> dict | None:
+    """Rectangle for the pitch from marked corners (4) or goals (2). Goals are
+    given as (own goal, goal attacked), which also sets the attacking direction.
+    With goals only, the width follows the standard shape for the format."""
+    shape = FORMATS.get(players, FORMATS[7])
     c = np.array(corners, float)
     g = np.array(goals, float)
     if len(c) >= 4:
@@ -114,13 +122,17 @@ def fit_pitch(corners: list, goals: list) -> dict | None:
             long_is_a = a_len >= b_len
         axis = a_dir if long_is_a else b_dir
         length, wide = (a_len, b_len) if long_is_a else (b_len, a_len)
-        return {"centre": mid, "axis": axis / np.linalg.norm(axis), "length": float(length),
-                "width": float(wide), "from": "corners"}
+        axis = axis / np.linalg.norm(axis)
+        directed = len(g) >= 2
+        if directed and axis @ (g[1] - g[0]) < 0:
+            axis = -axis
+        return {"centre": mid, "axis": axis, "length": float(length), "width": float(wide),
+                "from": "corners", "directed": directed}
     if len(g) >= 2:
         axis = g[1] - g[0]
         length = float(np.linalg.norm(axis))
         return {"centre": (g[0] + g[1]) / 2, "axis": axis / length, "length": length,
-                "width": 0.65 * length, "from": "goals"}
+                "width": length * shape[1] / shape[0], "from": "goals", "directed": True}
     return None
 
 

@@ -15,7 +15,8 @@
   aside, section { padding:18px; overflow-y:auto; }
   aside { background:var(--panel); border-right:1px solid var(--line); }
   section.side { background:var(--panel); border-left:1px solid var(--line); padding-top:0; }
-  button, input { font:inherit; color:var(--text); }
+  button, input, select { font:inherit; color:var(--text); }
+  select { background:#0f141c; border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
   button { background:#222c3b; border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; }
   button:hover { border-color:#3b4a61; }
   button.primary { background:var(--gold); color:#141414; border-color:var(--gold); font-weight:600; }
@@ -65,7 +66,7 @@
   #boardhead { display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:10px; }
   #boardhead h3 { margin:0; font-size:20px; font-weight:600; }
   #boardhead .layers label { color:var(--muted); margin-left:14px; cursor:pointer; user-select:none; }
-  #tiles { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:8px; margin:12px 0; }
+  #tiles { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; margin:12px 0; }
   #tiles .stat b { font-size:20px; }
   #boardbox { position:relative; border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#0c1016; }
   #board { width:100%; display:block; }
@@ -99,7 +100,7 @@
     <div id="hint"></div>
     <div id="boardwrap">
       <div id="boardhead">
-        <h3>Analysis board</h3>
+        <h3 id="boardtitle">Analysis board</h3>
         <div class="layers">
           <label><input type="checkbox" id="L-heat" checked> Heat map</label>
           <label><input type="checkbox" id="L-runs" checked> Runs</label>
@@ -129,6 +130,10 @@
       <input type="number" id="pheight" step="0.01" min="1" max="2.1" style="width:86px" title="Height in metres">
     </div>
     <div class="note">Height in metres is used to estimate distances.</div>
+    <div class="row">
+      <select id="pformat" style="flex:1"><option value="5">5-a-side</option><option value="7">7-a-side</option><option value="9">9-a-side</option><option value="11">11-a-side</option></select>
+      <input type="text" id="pposition" placeholder="Position, e.g. left winger" style="flex:1.4">
+    </div>
     <h2>Marking</h2>
     <div class="note" id="markinfo"></div>
     <div class="row">
@@ -144,7 +149,7 @@
       <button id="pundo">Undo</button>
       <button id="pclear">Clear</button>
     </div>
-    <div class="note">So the board shows the real pitch: pause where a corner of the pitch is in view and click it on the ground, for all four corners (each can be at a different moment). Goals are optional: click the middle of each goal line. The pitch is then drawn in blue over the video so you can check it lines up.</div>
+    <div class="note"><b>Quickest: mark the two goals.</b> Press "Mark goals", pause where a goal is in view and click the middle of its goal line on the grass: <b>first the goal his team defends, then the goal they attack</b> (they can be at different moments). The pitch is drawn from the goals with the right shape for the format, attacking left to right on the board, with the left wing at the top. Marking the four corners as well makes the width exact. The pitch is drawn in blue over the video so you can check it lines up.</div>
     <h2>Analysis</h2>
     <button class="primary" id="analyse">Run analysis</button>
     <div id="job" class="note"></div>
@@ -204,7 +209,7 @@ async function open(id) {
   if (!P.ready) { $('empty').textContent = 'This video is still being prepared. It appears here when ready.'; watchJob(); return; }
   if (v.dataset.id !== id) { v.src = `/api/projects/${id}/file/proxy.mp4`; v.dataset.id = id; }
   c.width = P.width; c.height = P.height;
-  $('pname').value = P.player; $('pheight').value = P.height_m;
+  $('pname').value = P.player; $('pheight').value = P.height_m; $('pformat').value = P.format; $('pposition').value = P.position;
   await loadPath(); await loadPitch();
   renderSide();
   if (P.job && P.job.state === 'running') watchJob();
@@ -327,8 +332,10 @@ const setMode = m => { pitchMode = pitchMode === m ? null : m; if (pitchMode) { 
 $('pcorner').onclick = () => setMode('corner'); $('pgoal').onclick = () => setMode('goal');
 $('pundo').onclick = async () => { await api(`/api/projects/${P.id}/pitch`, 'DELETE'); refresh(); };
 $('pclear').onclick = async () => { await api(`/api/projects/${P.id}/pitch?all=true`, 'DELETE'); refresh(); };
-const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45});
+const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45, format: parseInt($('pformat').value), position: $('pposition').value});
 $('pname').onchange = saveSettings; $('pheight').onchange = saveSettings; $('pname').oninput = draw;
+$('pposition').onchange = async () => { await saveSettings(); refresh(); };
+$('pformat').onchange = async () => { await saveSettings(); await refresh(); if (P.board) $('analyse').click(); };
 
 $('analyse').onclick = async () => {
   try { await saveSettings(); await api(`/api/projects/${P.id}/analyse`, 'POST'); watchJob(); }
@@ -414,13 +421,15 @@ function renderBoard() {
   $('boardnote').innerHTML = !B ? 'Mark a player and run the analysis (Player tab) to fill the board.'
     : P.stale ? '<span class="warn">Marks changed since this analysis. Run it again to update the board.</span>'
     : B.pitch_from === 'estimate' ? '<span class="warn">The pitch here is only an estimate drawn around where the players moved, so the lines are not in their real place. Mark the pitch on the Player tab to fix this.</span>'
-    : `Pitch from your marked ${B.pitch_from}.`;
+    : `${B.format}-a-side pitch from your marked ${B.pitch_from}.` + (B.zones ? zoneText(B) : '');
   $('boardbox').classList.toggle('hidden', !B); $('tiles').classList.toggle('hidden', !B); $('pace').classList.toggle('hidden', !B);
   if (!B) return;
+  $('boardtitle').textContent = [$('pname').value || 'PLAYER', P.position, `${P.format}-a-side`].filter(Boolean).join(' · ');
   const nruns = Object.values(mv.runs).reduce((a, b) => a + b, 0);
   const acc = s.pass_accuracy === null ? 'not tagged' : s.pass_accuracy + '%';
   $('tiles').innerHTML = [[`${mv.distance_m} m`, 'distance (estimate)'], [`${mv.fastest_kmh} km/h`, 'fastest (estimate)'], [nruns, 'runs'],
-    [s.moments, 'moments on the ball'], [`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'correct passes (your tags)'], [acc, 'pass accuracy']]
+    [s.moments, 'moments on the ball'], [`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'correct passes (your tags)'], [acc, 'pass accuracy'],
+    [`${s.good_decisions} / ${s.good_decisions + s.better_options}`, 'good decisions (your tags)'], [`${s.goals} · ${s.assists} · ${s.dangerous_attacks}`, 'goals · assists · dangerous attacks']]
     .map(([a, b]) => `<div class="stat"><b>${a}</b><span>${b}</span></div>`).join('');
   $('pace').innerHTML = mv.pace.map(p => `<div><div>${Math.round(p.share * 100)}% ${p.label}</div><div class="bar"><i style="width:${p.share * 100}%"></i></div></div>`).join('');
 
@@ -436,9 +445,10 @@ function renderBoard() {
   bx.strokeStyle = 'rgba(255,255,255,.92)'; bx.lineWidth = 2.5; bx.lineJoin = 'round';
   bx.strokeRect(X(lox), Y(hiy), L * k, Wd * k);
   bx.beginPath(); bx.moveTo(X(lox + L / 2), Y(hiy)); bx.lineTo(X(lox + L / 2), Y(loy)); bx.stroke();
-  bx.beginPath(); bx.arc(X(lox + L / 2), Y(loy + Wd / 2), Math.min(5, Wd * .16) * k, 0, 7); bx.stroke();
+  const M = B.markings || {box_depth: L * .15, box_width: Wd * .55, goal_width: Math.min(5, Wd * .2), circle: Math.min(5, Wd * .16)};
+  bx.beginPath(); bx.arc(X(lox + L / 2), Y(loy + Wd / 2), M.circle * k, 0, 7); bx.stroke();
   bx.fillStyle = '#fff'; bx.beginPath(); bx.arc(X(lox + L / 2), Y(loy + Wd / 2), 3, 0, 7); bx.fill();
-  const boxD = L * .15, boxW = Wd * .55, goalW = Math.min(5, Wd * .2);
+  const boxD = M.box_depth, boxW = M.box_width, goalW = M.goal_width;
   for (const side of [0, 1]) {
     const x0 = side ? hix - boxD : lox;
     if (B.pitch_from !== 'estimate') bx.strokeRect(X(x0), Y(loy + Wd / 2 + boxW / 2), boxD * k, boxW * k);
@@ -502,7 +512,20 @@ function renderBoard() {
   });
   // labels on the board itself
   bx.font = '600 12px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.7)'; bx.textAlign = 'center'; bx.textBaseline = 'middle';
-  bx.fillText('FAR SIDE', W / 2, Y(hiy) - 12); bx.fillText('CAMERA SIDE', W / 2, Y(loy) + 13);
+  if (B.directed) {
+    bx.fillText('LEFT WING', W / 2, Y(hiy) - 12); bx.fillText('RIGHT WING', W / 2, Y(loy) + 13);
+    bx.save(); bx.translate(X(lox) - 26, Y(loy + Wd / 2)); bx.rotate(-Math.PI / 2); bx.fillText('OWN GOAL', 0, 0); bx.restore();
+    bx.save(); bx.translate(X(hix) + 26, Y(loy + Wd / 2)); bx.rotate(Math.PI / 2); bx.fillText('GOAL ATTACKED', 0, 0); bx.restore();
+    const ax = X(lox + L / 2), ay = Y(hiy) + 22; bx.fillStyle = 'rgba(255,255,255,.85)'; bx.font = '700 12px -apple-system, sans-serif';
+    bx.fillText('ATTACKING  ⟶', ax, ay);
+    // thirds across the pitch, so the wings are visible as places
+    bx.strokeStyle = 'rgba(255,255,255,.28)'; bx.lineWidth = 1; bx.setLineDash([6, 8]);
+    for (const t of [1 / 3, 2 / 3]) { bx.beginPath(); bx.moveTo(X(lox), Y(loy + Wd * t)); bx.lineTo(X(hix), Y(loy + Wd * t)); bx.stroke(); }
+    bx.setLineDash([]);
+    if (B.zones) { bx.font = '700 15px -apple-system, sans-serif'; bx.textAlign = 'left';
+      ['left channel', 'centre', 'right channel'].forEach((n, i) => { bx.fillStyle = 'rgba(255,255,255,.9)'; bx.fillText(`${Math.round(B.zones.lanes[i] * 100)}%`, X(lox) + 10, Y(hiy - Wd * (i + .5) / 3) - 8);
+        bx.font = '11px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.65)'; bx.fillText(n, X(lox) + 10, Y(hiy - Wd * (i + .5) / 3) + 9); bx.font = '700 15px -apple-system, sans-serif'; }); bx.textAlign = 'center'; }
+  } else { bx.fillText('FAR SIDE', W / 2, Y(hiy) - 12); bx.fillText('CAMERA SIDE', W / 2, Y(loy) + 13); }
   // legend
   const items = Object.entries(mv.runs).map(([kind, c]) => [RUN_C[kind], `${c} × ${RUN_NAME[kind].toLowerCase()}`]);
   const lw = 268, lh = 62 + items.length * 20 + 48, lx = W - lw - 14, ly = 14;
@@ -521,6 +544,14 @@ function renderBoard() {
   // keep the finished picture; the moving parts are drawn over it every frame
   const still = document.createElement('canvas'); still.width = bc.width; still.height = bc.height; still.getContext('2d').drawImage(bc, 0, 0);
   BV = {X, Y, k, W, H, dpr, still, fps: (P.times.length - 1) / P.times[P.times.length - 1]};
+}
+function zoneText(B) {
+  const z = B.zones, pct = v => Math.round(v * 100) + '%', pos = (P.position || '').toLowerCase();
+  let t = ` Time in the left channel ${pct(z.lanes[0])}, centre ${pct(z.lanes[1])}, right channel ${pct(z.lanes[2])}; own third ${pct(z.thirds[0])}, middle ${pct(z.thirds[1])}, attacking third ${pct(z.thirds[2])}.`;
+  const want = pos.includes('left') ? 0 : pos.includes('right') ? 2 : -1;
+  if (want >= 0 && z.lanes[want] < Math.max(z.lanes[2 - want], .34)) t += ` <span class="warn">This does not look like a ${P.position}: check that the goals were marked in the right order (own goal first) and on the right pitch.</span>`;
+  if (z.inside < .85) t += ` <span class="warn">${pct(1 - z.inside)} of his positions fall outside this pitch, so the marks or the position estimates are off.</span>`;
+  return t;
 }
 function animateBoard(ts) {
   requestAnimationFrame(animateBoard);

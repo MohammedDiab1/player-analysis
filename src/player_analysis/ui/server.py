@@ -107,7 +107,8 @@ def marked_pitch(pid: str, geo: dict):
                                   geo["ratio"], geo["height_m"], geo["width"])
         if w is not None:
             world[p["kind"]].append(w)
-    return sideline.fit_pitch(world["corner"], world["goal"]), world
+    players = int(read(folder(pid) / "project.json", {}).get("format", 7))
+    return sideline.fit_pitch(world["corner"], world["goal"], players), world
 
 
 # ------------------------------------------------------------------ jobs
@@ -210,10 +211,14 @@ def analyse(pid: str, say) -> None:
     pitch, marked = marked_pitch(pid, geometry(pid))
     if pitch:  # the user marked the real pitch: draw everything on it
         centre = pitch["centre"]
-        along = pitch["axis"] if pitch["axis"][0] >= 0 else -pitch["axis"]
-        across = np.array([-along[1], along[0]])
-        if across[1] < 0:
-            across = -across
+        if pitch["directed"]:   # attack runs left to right; the left wing is at the top
+            along = pitch["axis"]
+            across = np.array([-along[1], along[0]])
+        else:
+            along = pitch["axis"] if pitch["axis"][0] >= 0 else -pitch["axis"]
+            across = np.array([-along[1], along[0]])
+            if across[1] < 0:
+                across = -across
         basis = np.array([along, across])
 
     def turn(xy):
@@ -245,6 +250,7 @@ def analyse(pid: str, say) -> None:
     board = {
         "pitch": [round(float(v), 2) for v in (*lo, *hi)],
         "pitch_from": pitch["from"] if pitch else "estimate",
+        "directed": bool(pitch and pitch["directed"]),
         "goals": [[round(float(v), 2) for v in turn(g)] for g in marked["goal"]],
         "camera": [round(float(v), 2) for v in turn([0.0, 0.0])],
         "frames": [int(f) for f in frames[::2]],
@@ -258,10 +264,26 @@ def analyse(pid: str, say) -> None:
                               "frame": int(round(r.start_s * fps)),
                               "length_m": round(r.length_m, 1),
                               "top_kmh": round(r.top_speed * 3.6)})
+    players = int(meta.get("format", 7))
+    shape = sideline.FORMATS.get(players, sideline.FORMATS[7])
+    scale = (hi[0] - lo[0]) / shape[0] if pitch else 1.0
+    board["format"] = players
+    names = ("box_depth", "box_width", "goal_width", "circle")
+    board["markings"] = {n: round(v * scale, 2) for n, v in zip(names, shape[2:])}
+    if pitch:   # share of time in each third of the pitch, both ways
+        u = np.clip((pts[:, 0] - lo[0]) / (hi[0] - lo[0]), 0, 0.999)
+        w = np.clip((pts[:, 1] - lo[1]) / (hi[1] - lo[1]), 0, 0.999)
+        inside = float(((pts >= lo - 3) & (pts <= hi + 3)).all(axis=1).mean())
+        thirds = np.bincount((u * 3).astype(int), minlength=3) / len(u)
+        lanes = np.bincount((w * 3).astype(int), minlength=3) / len(w)
+        board["zones"] = {"thirds": [round(float(v), 3) for v in thirds],        # own -> attacking
+                          "lanes": [round(float(v), 3) for v in lanes[::-1]],    # left -> right
+                          "inside": round(inside, 3)}
     write(d / "board.json", board)
 
     known = max(1, int(track["speed"].notna().sum()))
-    meta["analysed_marks"] = marks_key(marks) + marks_key(read(d / "pitch.json", []))
+    meta["analysed_marks"] = marks_key(marks) + marks_key(read(d / "pitch.json", [])) \
+        + str(meta.get("format", 7))
     meta["movement"] = {
         "followed_s": round(len(track) / fps),
         "distance_m": round(float(track["step"].sum())),
@@ -350,7 +372,9 @@ def project(pid: str):
         "movement": meta.get("movement"),
         "board": read(d / "board.json", None),
         "stale": bool(marks) and "analysed_marks" in meta
-        and meta["analysed_marks"] != marks_key(marks) + marks_key(read(d / "pitch.json", [])),
+        and meta["analysed_marks"] != marks_key(marks) + marks_key(read(d / "pitch.json", []))
+        + str(meta.get("format", 7)),
+        "format": int(meta.get("format", 7)), "position": meta.get("position", ""),
         "pitch_points": read(d / "pitch.json", []),
         "outcomes": OUTCOMES, "decisions": DECISIONS, "results": RESULTS, "job": _jobs.get(pid),
     }
@@ -464,6 +488,8 @@ class Settings(BaseModel):
     player: str | None = None
     height_m: float | None = None
     title: str | None = None
+    format: int | None = None
+    position: str | None = None
 
 
 @app.post("/api/projects/{pid}/settings")
