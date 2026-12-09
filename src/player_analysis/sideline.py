@@ -1,0 +1,224 @@
+"""Rough movement analysis for a player followed in hand-held footage.
+
+There is no pitch map here, so positions are estimated: distance from the
+camera comes from how tall the player appears, direction from where they are in
+the picture plus how far the camera has panned. Expect errors of a few metres.
+Used by `player-analysis follow --report`.
+"""
+
+import cv2
+import numpy as np
+import pandas as pd
+
+from .render import GOLD, GOOD, MUTED, PANEL, PASS_C, TURN_C, WHITE, Texts
+
+FOCAL_PX_AT_1920 = 1480.0   # typical phone main camera filming video
+RUN_SPEED = 2.5             # m/s: faster than this, sustained, is a run
+RUN_MIN_S = 0.8
+BANDS = [("standing / walking", 0.0, 1.5), ("jogging", 1.5, 3.0),
+         ("running", 3.0, 4.5), ("sprinting", 4.5, 99.0)]
+MAX_SPEED = 7.5             # m/s; faster is an estimation error
+
+
+def camera_motion(source: str, total: int) -> pd.DataFrame:
+    """How far the picture shifts between frames (the camera panning)."""
+    cap = cv2.VideoCapture(source)
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    size = (480, 270)
+    win = cv2.createHanningWindow(size, cv2.CV_32F)
+    prev, rows = None, []
+    for f in range(total):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        g = cv2.cvtColor(cv2.resize(frame, size), cv2.COLOR_BGR2GRAY).astype(np.float32)
+        dx = 0.0 if prev is None else cv2.phaseCorrelate(prev, g, win)[0][0] * w / size[0]
+        rows.append((f, dx))
+        prev = g
+    cap.release()
+    return pd.DataFrame(rows, columns=["frame", "dx"])
+
+
+def ground_track(boxes: dict, cam: pd.DataFrame, width: int, fps: float,
+                 height_m: float) -> pd.DataFrame:
+    """Estimated position on the ground, in metres from where the camera stands
+    (x to the right, y away from the camera, as the camera faced at the start)."""
+    focal = FOCAL_PX_AT_1920 * width / 1920
+    yaw = -(cam["dx"].cumsum() / focal).to_numpy()
+    frames = np.array(sorted(f for f in boxes if f < len(yaw)))
+    b = np.array([boxes[f] for f in frames])
+    tall = pd.Series(b[:, 3] - b[:, 1]).rolling(int(fps * 0.7) | 1, center=True,
+                                                min_periods=5).median().to_numpy()
+    depth = focal * height_m / tall
+    off = np.arctan(((b[:, 0] + b[:, 2]) / 2 - width / 2) / focal)
+    reach = depth / np.cos(off)
+    out = pd.DataFrame({"frame": frames, "x": reach * np.sin(yaw[frames] + off),
+                        "y": reach * np.cos(yaw[frames] + off)}).set_index("frame")
+    out[["x", "y"]] = out[["x", "y"]].rolling(int(fps) | 1, center=True, min_periods=5).mean()
+    gap = out.index.to_series().diff()
+    step = np.hypot(out["x"].diff(), out["y"].diff())
+    speed = (step / gap * fps).where(gap <= 3)
+    out["speed"] = speed.where(speed <= MAX_SPEED)
+    out["step"] = (out["speed"] * gap / fps).fillna(0.0)
+    return out.dropna(subset=["x", "y"])
+
+
+def pitch_axis(track: pd.DataFrame) -> np.ndarray:
+    """Direction the play mostly runs along: the longest spread of positions."""
+    xy = track[["x", "y"]].to_numpy() - track[["x", "y"]].to_numpy().mean(axis=0)
+    _, _, vt = np.linalg.svd(xy, full_matrices=False)
+    return vt[0]
+
+
+def runs(track: pd.DataFrame, fps: float, axis: np.ndarray) -> pd.DataFrame:
+    fast = (track["speed"] >= RUN_SPEED).to_numpy()
+    frames = track.index.to_numpy()
+    spans, start = [], None
+    for i, on in enumerate(fast):
+        if on and start is None:
+            start = i
+        if start is not None and (not on or i == len(fast) - 1):
+            end = i if on else i - 1
+            if spans and frames[start] - frames[spans[-1][1]] <= 0.3 * fps:
+                spans[-1][1] = end
+            else:
+                spans.append([start, end])
+            start = None
+    rows = []
+    for a, b in spans:
+        seg = track.iloc[a:b + 1]
+        dur = (frames[b] - frames[a]) / fps
+        if dur < RUN_MIN_S:
+            continue
+        d = seg[["x", "y"]].iloc[-1].to_numpy() - seg[["x", "y"]].iloc[0].to_numpy()
+        net, length = float(np.hypot(*d)), float(seg["step"].sum())
+        angle = float(np.degrees(np.arccos(min(1.0, abs(d @ axis) / max(net, 1e-6)))))
+        if net / max(length, 1e-6) < 0.85:
+            kind = "curved"
+        elif angle < 25:
+            kind = "straight, along the pitch"
+        elif angle <= 65:
+            kind = "diagonal"
+        else:
+            kind = "straight, across the pitch"
+        rows.append(dict(start_s=frames[a] / fps, duration_s=dur, length_m=length,
+                         top_speed=float(seg["speed"].max()), kind=kind,
+                         x0=seg["x"].iloc[0], y0=seg["y"].iloc[0],
+                         x1=seg["x"].iloc[-1], y1=seg["y"].iloc[-1]))
+    return pd.DataFrame(rows, columns=["start_s", "duration_s", "length_m", "top_speed", "kind",
+                                       "x0", "y0", "x1", "y1"])
+
+
+def ball_moments(ball: pd.DataFrame, fps: float) -> list:
+    """Stretches where a ball is seen at the player's feet again and again.
+    A single sighting is usually a boot or a spare ball, so those are dropped."""
+    q = ball[(ball["dx"].abs() < 0.8) & (ball["dy"].abs() < 0.5) & (ball["size"] < 0.35)]
+    fr = np.array(sorted(q["frame"].unique()))
+    half = int(fps / 2)
+    keep = [f for f in fr if ((fr >= f - half) & (fr <= f + half)).sum() >= 4]
+    out = []
+    for f in keep:
+        if out and f - out[-1][1] <= 1.5 * fps:
+            out[-1][1] = int(f)
+        else:
+            out.append([int(f), int(f)])
+    return out
+
+
+RUN_C = {"straight, along the pitch": PASS_C, "diagonal": GOLD,
+         "straight, across the pitch": GOOD, "curved": (200, 130, 255)}
+
+
+def report(target, name, track, run_table, moments, fps, clip_s):
+    Wd, Hd = 1800, 1150
+    img = np.full((Hd, Wd, 3), PANEL, np.uint8)
+    texts = Texts(1.25)
+    # map area
+    mx0, my0, mw, mh = 60, 180, 1040, 800
+    lo = track[["x", "y"]].min().to_numpy() - 4
+    hi = track[["x", "y"]].max().to_numpy() + 4
+    lo[1] = min(lo[1], 0.0)
+    k = min(mw / (hi[0] - lo[0]), mh / (hi[1] - lo[1]))
+
+    def to(x, y):  # far side of the ground at the top, camera at the bottom
+        return (int(mx0 + (x - lo[0]) * k), int(my0 + mh - (y - lo[1]) * k))
+
+    cv2.rectangle(img, (mx0, my0), (mx0 + mw, my0 + mh), (52, 66, 36), -1)
+    heat = np.zeros((Hd, Wd), np.float32)
+    for x, y in zip(track["x"], track["y"]):
+        p = to(x, y)
+        if 0 <= p[1] < Hd and 0 <= p[0] < Wd:
+            heat[p[1], p[0]] += 1
+    heat = cv2.GaussianBlur(heat, (0, 0), max(8.0, 2.2 * k))
+    if heat.max() > 0:
+        heat /= heat.max()
+        hot = cv2.applyColorMap((heat * 255).astype(np.uint8), cv2.COLORMAP_INFERNO)
+        a = np.clip(heat * 1.7, 0, 0.9)[..., None]
+        area = (slice(my0, my0 + mh), slice(mx0, mx0 + mw))
+        img[area] = (img[area] * (1 - a[area]) + hot[area] * a[area]).astype(np.uint8)
+    for r in run_table.itertuples():
+        cv2.arrowedLine(img, to(r.x0, r.y0), to(r.x1, r.y1), RUN_C[r.kind], 3, cv2.LINE_AA,
+                        tipLength=0.18)
+    for i, (a, b) in enumerate(moments, 1):
+        near = track.index[np.argmin(np.abs(track.index - (a + b) // 2))]
+        p = to(track.at[near, "x"], track.at[near, "y"])
+        cv2.circle(img, p, 16, WHITE, -1, cv2.LINE_AA)
+        texts.add(p, str(i), "small", (0, 0, 0), "mm")
+    cam = to(0.0, 0.0)
+    cam = (int(np.clip(cam[0], mx0 + 20, mx0 + mw - 20)), my0 + mh - 16)
+    cv2.drawMarker(img, cam, WHITE, cv2.MARKER_TRIANGLE_UP, 26, 3, cv2.LINE_AA)
+    texts.add((cam[0] + 24, cam[1] - 4), "camera", "small", WHITE, "lm")
+    bar = int(10 * k)
+    cv2.line(img, (mx0 + 24, my0 + 30), (mx0 + 24 + bar, my0 + 30), WHITE, 3)
+    texts.add((mx0 + 24 + bar + 12, my0 + 30), "10 m", "small", WHITE, "lm")
+
+    cv2.rectangle(img, (60, 62), (70, 130), GOLD, -1)
+    texts.add((90, 52), "PLAYER REPORT  (estimated from hand-held video)", "small", MUTED)
+    texts.add((90, 84), name, "big", WHITE)
+    y = my0 + mh + 18
+    texts.add((60, y), "Heat: where the player spent time, seen from the camera's position. "
+              "Arrows: runs.", "small", MUTED)
+    texts.add((60, y + 30), "White numbers: moments on the ball. Positions are estimates, "
+              "good to a few metres.", "small", MUTED)
+    lx = 60
+    for kind, c in RUN_C.items():
+        cv2.rectangle(img, (lx, y + 70), (lx + 26, y + 82), c, -1)
+        texts.add((lx + 34, y + 76), kind, "small", WHITE, "lm")
+        lx += 60 + texts.width(kind, "small")
+
+    seen = len(track) / fps
+    x = mx0 + mw + 70
+    rows = [("Followed", f"{seen:.0f} s of {clip_s:.0f} s"),
+            ("Distance covered", f"about {track['step'].sum():.0f} m"),
+            ("Fastest", f"about {track['speed'].quantile(0.99) * 3.6:.0f} km/h")]
+    yy = 190
+    for label, value in rows:
+        texts.add((x, yy), label, "small", MUTED)
+        texts.add((x, yy + 28), value, "head", WHITE)
+        yy += 82
+    texts.add((x, yy), "TIME AT EACH PACE", "small", MUTED)
+    yy += 34
+    known = track["speed"].notna().sum()
+    for label, a, b in BANDS:
+        share = ((track["speed"] >= a) & (track["speed"] < b)).sum() / max(1, known)
+        cv2.rectangle(img, (x, yy + 6), (x + int(300 * share), yy + 24), GOLD, -1)
+        texts.add((x + 312, yy + 15), f"{100 * share:.0f}%  {label}", "small", WHITE, "lm")
+        yy += 36
+    yy += 22
+    texts.add((x, yy), f"RUNS  ({len(run_table)} over {RUN_SPEED * 3.6:.0f} km/h)", "small", MUTED)
+    yy += 34
+    for kind, c in RUN_C.items():
+        sel = run_table[run_table["kind"] == kind]
+        cv2.rectangle(img, (x, yy + 4), (x + 8, yy + 26), c, -1)
+        extra = f", {sel['length_m'].mean():.0f} m on average" if len(sel) else ""
+        texts.add((x + 20, yy + 15), f"{len(sel)}  {kind}{extra}", "small", WHITE, "lm")
+        yy += 36
+    yy += 22
+    texts.add((x, yy), f"ON THE BALL  ({len(moments)} moments found)", "small", MUTED)
+    yy += 34
+    line = "   ".join(f"{i}: {a / fps:.0f} s" for i, (a, b) in enumerate(moments, 1))
+    texts.add((x, yy), line or "none found", "small", WHITE)
+    texts.add((x, yy + 34), "Whether each pass reached a team-mate cannot be", "small", TURN_C)
+    texts.add((x, yy + 62), "read from this footage: watch reel.mp4 to judge.", "small", TURN_C)
+    cv2.imwrite(target, texts.flush(img))
+    return target

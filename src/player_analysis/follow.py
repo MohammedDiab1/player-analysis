@@ -337,6 +337,9 @@ def main(argv=None):
     ap.add_argument("--name", default="PLAYER")
     ap.add_argument("--device", default="mps")
     ap.add_argument("--person-model", default="yolo11m.pt")
+    ap.add_argument("--report", action="store_true",
+                    help="also estimate movement (heat map, runs) and find moments on the ball")
+    ap.add_argument("--height", type=float, default=1.45, help="the player's height in metres")
     ap.add_argument("--people-only", action="store_true", help="only find people, then stop")
     a = ap.parse_args(argv)
 
@@ -376,6 +379,71 @@ def main(argv=None):
     print(f"followed in {len(path)} of {people.frames} frames "
           f"({100 * len(path) / max(1, people.frames):.0f}%), {len(marks)} mark(s)")
     print(target)
+    if a.report:
+        analyse(a, people, path, fps, target)
+
+
+def find_ball_near(source: str, people: People, path: dict, device: str) -> pd.DataFrame:
+    """Look for a ball in a zoomed-in square around the player on every followed frame."""
+    model = YOLO(str(paths.MODELS / "yolo11x.pt")).to(device=device)
+    rows = []
+    frames = sv.get_video_frames_generator(source)
+    for f, frame in enumerate(tqdm(frames, total=people.frames, desc="looking for the ball")):
+        if f not in path:
+            continue
+        b = people.box[path[f]]
+        h = max(30.0, b[3] - b[1])
+        cx, cy, s = (b[0] + b[2]) / 2, b[3] - h * 0.3, int(max(160, h * 3.2))
+        x0 = int(np.clip(cx - s / 2, 0, max(0, frame.shape[1] - s)))
+        y0 = int(np.clip(cy - s / 2, 0, max(0, frame.shape[0] - s)))
+        found = model(frame[y0:y0 + s, x0:x0 + s], imgsz=640, classes=[32], conf=0.12,
+                      verbose=False)[0].boxes
+        for xy in found.xyxy.cpu().numpy():
+            bx, by = (xy[0] + xy[2]) / 2 + x0, (xy[1] + xy[3]) / 2 + y0
+            rows.append((f, bx, by, (xy[2] - xy[0]) / h, (bx - cx) / h, (by - b[3]) / h))
+    return pd.DataFrame(rows, columns=["frame", "x", "y", "size", "dx", "dy"])
+
+
+def analyse(a, people: People, path: dict, fps: float, video: str) -> None:
+    from . import sideline
+
+    info = sv.VideoInfo.from_video_path(a.source)
+    marks_tag = f"{len(path)}"
+    cam_path = os.path.join(a.dir, "camera.csv")
+    if os.path.exists(cam_path):
+        cam = pd.read_csv(cam_path)
+    else:
+        cam = sideline.camera_motion(a.source, people.frames)
+        cam.to_csv(cam_path, index=False, float_format="%.2f")
+    ball_path = os.path.join(a.dir, f"ball_near_{marks_tag}.csv")
+    if os.path.exists(ball_path):
+        ball = pd.read_csv(ball_path)
+    else:
+        ball = find_ball_near(a.source, people, path, a.device)
+        ball.to_csv(ball_path, index=False, float_format="%.2f")
+
+    boxes = {f: people.box[r] for f, r in path.items()}
+    track = sideline.ground_track(boxes, cam, info.width, fps, a.height)
+    run_table = sideline.runs(track, fps, sideline.pitch_axis(track))
+    moments = sideline.ball_moments(ball, fps)
+    run_table.round(2).to_csv(os.path.join(a.dir, "runs.csv"), index=False)
+    pd.DataFrame([{"moment": i, "start_s": s / fps, "end_s": e / fps}
+                  for i, (s, e) in enumerate(moments, 1)]).to_csv(
+        os.path.join(a.dir, "on_ball.csv"), index=False, float_format="%.1f")
+    out = sideline.report(os.path.join(a.dir, "report.png"), a.name, track, run_table,
+                          moments, fps, people.frames / fps)
+    print(out)
+    if moments:
+        spans = [(max(0, s / fps - 2.5), e / fps + 3.0) for s, e in moments]
+        pick_t = "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in spans)
+        reel = os.path.join(a.dir, "reel.mp4")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video, "-vf",
+                        f"select='{pick_t}',setpts=N/FRAME_RATE/TB", "-an", "-c:v",
+                        "h264_videotoolbox", "-b:v", "10M", reel], check=True)
+        print(reel)
+    print(f"distance about {track['step'].sum():.0f} m, {len(run_table)} runs, "
+          f"{len(moments)} moments on the ball")
+    print(run_table["kind"].value_counts().to_string() if len(run_table) else "no runs")
 
 
 if __name__ == "__main__":
