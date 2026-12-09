@@ -66,6 +66,15 @@ player-analysis player --source match.mp4 --dir out/match --pick        # or cli
 Numbers are tracker numbers, not shirt numbers: a player who leaves the picture
 can come back with a new one. Join them by hand with `--id 19,27`.
 
+For footage with no usable pitch markings (phone video, training sessions),
+`follow` marks one player in the picture and keeps the spotlight on them:
+
+```bash
+player-analysis follow --source clip.mov --dir out/clip --pick --name "ANNA"
+```
+
+Click the player; where the spotlight later leaves them, click them again.
+
 ## Repository layout
 
 ```
@@ -76,6 +85,7 @@ src/player_analysis/
     options.py      options for the player on the ball and the recommendation
     render.py       coaching video
     player.py       one player: spotlight video, reel and report
+    follow.py       mark and follow one player in any video (no pitch needed)
     paths.py        where models and data live
     validation/     scoring against hand-labelled games
 tests/              unit tests on synthetic play (no video or models needed)
