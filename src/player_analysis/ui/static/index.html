@@ -65,13 +65,29 @@
   #boardwrap { margin-top:22px; }
   #boardhead { display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:10px; }
   #boardhead h3 { margin:0; font-size:20px; font-weight:600; }
-  #boardhead .layers label { color:var(--muted); margin-left:14px; cursor:pointer; user-select:none; }
   #tiles { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; margin:12px 0; }
   #tiles .stat b { font-size:20px; }
   #boardbox { position:relative; border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#0c1016; }
   #board { width:100%; display:block; }
   #tip { position:absolute; pointer-events:none; background:rgba(16,20,28,.95); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:12.5px; white-space:nowrap; transform:translate(-50%,-130%); }
   #pace { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:14px; margin-top:12px; }
+  #views { display:flex; gap:6px; flex-wrap:wrap; }
+  #views button { border-radius:20px; padding:7px 14px; color:var(--muted); }
+  #views button.on { background:var(--gold); border-color:var(--gold); color:#141414; font-weight:600; }
+  #headline { font-size:17px; font-weight:600; margin:14px 0 4px; line-height:1.35; }
+  #headline small { display:block; font-size:13px; font-weight:400; color:var(--muted); margin-top:3px; }
+  #legend, #vlegend { display:flex; flex-wrap:wrap; gap:8px 18px; margin:12px 2px 0; color:#c9d3e0; font-size:12.5px; align-items:center; }
+  #legend span, #vlegend span { display:inline-flex; align-items:center; gap:7px; }
+  .sw { display:inline-block; width:22px; height:4px; border-radius:2px; }
+  .sw.box { width:13px; height:13px; border-radius:3px; background:none; border:2.5px solid; }
+  .sw.dot { width:13px; height:13px; border-radius:50%; }
+  .sw.ring { width:15px; height:15px; border-radius:50%; background:none; border:2.5px solid; }
+  .sw.ramp { width:90px; height:8px; border-radius:4px; background:linear-gradient(90deg,#2878ff,#3cdcaa,#ffdc3c,#ff8228,#eb2828); }
+  #tiles .cap { grid-column:1/-1; font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); margin-top:6px; }
+  #tiles .stat { border-left:3px solid var(--gold); }
+  #tiles .stat.tag { border-left-color:var(--blue); }
+  details.how { margin-top:12px; color:var(--muted); font-size:12.5px; }
+  details.how summary { cursor:pointer; color:#c9d3e0; }
   .hidden { display:none !important; }
 </style>
 </head>
@@ -93,26 +109,33 @@
     <div id="strip" title="Gold: where the player is followed. White: your marks."></div>
     <div id="controls">
       <button id="play">Play</button>
+      <button id="pickbtn" class="primary" title="Pauses the video so you can click the player to follow">Click the player</button>
       <button id="back">-5 s</button>
       <input type="range" id="seek" min="0" max="1000" value="0">
       <span id="clock">0:00 / 0:00</span>
     </div>
     <div id="hint"></div>
+    <div id="vlegend"><span><i class="sw dot" style="background:#ffc828"></i>the player you follow</span><span><i class="sw box" style="border-color:#ff5aaa"></i>opponent (pink bib)</span><span><i class="sw box" style="border-color:#fff"></i>teammate</span><span><i class="sw box" style="border-color:#3df08a"></i>teammate who looks free</span><span><i class="sw" style="background:#46e1ff"></i>pitch you marked</span><span style="color:var(--muted)">Boxes show when the video is paused.</span></div>
     <div id="boardwrap">
       <div id="boardhead">
         <h3 id="boardtitle">Analysis board</h3>
-        <div class="layers">
-          <label><input type="checkbox" id="L-heat" checked> Heat map</label>
-          <label><input type="checkbox" id="L-runs" checked> Runs</label>
-          <label><input type="checkbox" id="L-ball" checked> On the ball</label>
-          <label><input type="checkbox" id="L-path"> Full path</label>
+        <div id="views">
+          <button data-view="where" class="on">Where he played</button>
+          <button data-view="runs">His runs</button>
+          <button data-view="ball">On the ball</button>
+          <button data-view="all">Everything</button>
         </div>
       </div>
       <div id="boardnote" class="note">Mark a player and run the analysis (Player tab) to fill the board.</div>
-      <div id="tiles"></div>
+      <div id="headline"></div>
       <div id="boardbox"><canvas id="board"></canvas><div id="tip" class="hidden"></div></div>
+      <div id="legend"></div>
+      <div id="tiles"></div>
       <div id="pace"></div>
-      <div class="note">Positions are estimated from the player's size in the picture and the camera's panning, so they are good to a few metres. Dashes flow in the direction of each run; the gold dot is the player at the current moment of the video. Tag how a moment ended (goal, assist, dangerous attack) on the On the ball tab and it is shown on the board. Click a run or a numbered moment to watch it.</div>
+      <details class="how"><summary>How to read this, and how sure it is</summary>
+        <p>The board is the pitch seen from above, drawn the way the camera sees it. The gold dot is the player right now and moves with the video. Click any arrow or numbered circle to watch that moment.</p>
+        <p>Positions are estimated from the player's size in the picture and from the camera's panning, so they are good to a few metres, and least sure across the pitch (near side to far side). Passes, decisions, goals and assists are counted from the tags you give each moment on the "On the ball" tab.</p>
+      </details>
     </div>
   </div>
 </main>
@@ -292,6 +315,10 @@ function draw() {
       if (free) { const t = 'FREE' + (q.ahead_m > 3 ? ' ▲' : ''); ctx.font = '700 22px -apple-system, sans-serif'; const w = ctx.measureText(t).width + 14, x = (b[0] + b[2]) / 2;
         ctx.fillStyle = '#3df08a'; ctx.beginPath(); ctx.roundRect(x - w / 2, b[1] - 34, w, 28, 8); ctx.fill(); ctx.fillStyle = '#06240f'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, x, b[1] - 19); }
     }
+    if (hoverBox) { const b = hoverBox.box, t = hoverBox.side === 'player' ? 'your player' : 'click to follow', x = (b[0] + b[2]) / 2;
+      ctx.strokeStyle = '#ffc828'; ctx.lineWidth = 6; ctx.strokeRect(b[0] - 4, b[1] - 4, b[2] - b[0] + 8, b[3] - b[1] + 8);
+      ctx.font = '700 24px -apple-system, sans-serif'; const w = ctx.measureText(t).width + 18;
+      ctx.fillStyle = '#ffc828'; ctx.beginPath(); ctx.roundRect(x - w / 2, b[3] + 10, w, 34, 9); ctx.fill(); ctx.fillStyle = '#141414'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, x, b[3] + 28); }
   }
   $('seek').value = v.duration ? 1000 * v.currentTime / v.duration : 0;
   $('clock').textContent = `${mmss(v.currentTime)} / ${mmss(v.duration || 0)}`;
@@ -305,8 +332,19 @@ async function showPeople() {
   $('hint').textContent = 'Paused. Click the player to mark them.' + (paused.known ? ` Pink boxes: opponents (${paused.opponents}). Green: teammates who look free (${paused.free} of ${paused.teammates}).` : '');
   draw();
 }
+let hoverBox = null;
+c.onmousemove = e => {
+  if (!v.paused || pitchMode) { hoverBox = null; return; }
+  const r = c.getBoundingClientRect(), x = (e.clientX - r.left) * c.width / r.width, y = (e.clientY - r.top) * c.height / r.height;
+  const inside = paused.people.filter(q => x >= q.box[0] && x <= q.box[2] && y >= q.box[1] && y <= q.box[3]);
+  const h = inside.sort((a, b) => (a.box[2] - a.box[0]) - (b.box[2] - b.box[0]))[0] || null;
+  if (h !== hoverBox) { hoverBox = h; c.style.cursor = h ? 'pointer' : 'crosshair'; draw(); }
+};
+c.onmouseleave = () => { hoverBox = null; draw(); };
+$('pickbtn').onclick = async () => { pitchMode = null; loadPitch(); v.pause(); await new Promise(r => setTimeout(r, 150)); await showPeople(); $('stage').scrollIntoView({behavior: 'smooth', block: 'start'});
+  $('hint').innerHTML = '<span class="warn">Now click the player you want to follow in the video.</span> Everyone found is in a box; move over one and click.'; };
 v.onpause = showPeople; v.onseeked = () => { showPeople(); draw(); };
-v.onplay = () => { paused = {people: []}; $('hint').textContent = ''; $('play').textContent = 'Pause'; };
+v.onplay = () => { hoverBox = null; paused = {people: []}; $('hint').textContent = ''; $('play').textContent = 'Pause'; };
 v.addEventListener('pause', () => $('play').textContent = 'Play');
 $('play').onclick = () => v.paused ? v.play() : v.pause();
 $('back').onclick = () => { v.currentTime = Math.max(0, v.currentTime - 5); };
@@ -329,7 +367,7 @@ c.onclick = async e => {
   }
   const res = await api(`/api/projects/${P.id}/marks`, 'POST', {frame: frameAt(v.currentTime), x, y});
   if (!res.ok) { $('hint').textContent = 'Nobody found at that spot. Click inside one of the white boxes.'; return; }
-  $('hint').textContent = 'Marked. Play on and check the gold marker stays on them.';
+  hoverBox = null; $('hint').textContent = 'Now following this player. Play on and check the gold marker stays on them; if it leaves, click them again.';
   await refresh();
 };
 $('undo').onclick = async () => { await api(`/api/projects/${P.id}/marks`, 'DELETE'); refresh(); };
@@ -429,57 +467,67 @@ const RUN_NAME = {'straight, along the pitch':'Straight run along the pitch', 'd
 const bc = $('board'), bx = bc.getContext('2d');
 let hits = [], BV = null;
 const RESULT_BADGE = {'goal': ['GOAL', '#ffc828'], 'assist': ['ASSIST', '#46e1ff'], 'dangerous attack': ['DANGER', '#ff8a3c']};
-['heat','runs','ball','path'].forEach(k => $('L-' + k).onchange = renderBoard);
+let view = 'where';
+document.querySelectorAll('#views button').forEach(b => b.onclick = () => { view = b.dataset.view; document.querySelectorAll('#views button').forEach(q => q.classList.toggle('on', q === b)); renderBoard(); });
 
+const DIR_C = {forward: '#4ade80', back: '#fb923c', across: '#60a5fa'};
+const DIR_NAME = {forward: 'Run forward', back: 'Run back toward own goal', across: 'Run across the pitch'};
+function runDir(r, at) { const dx = (r.to[0] - r.from[0]) * at, dy = r.to[1] - r.from[1]; return Math.abs(dy) > Math.abs(dx) * 1.2 ? 'across' : dx > 0 ? 'forward' : 'back'; }
+function boardWarnings(B) {
+  if (P.stale) return '<span class="warn">Marks changed since this analysis. Run it again (Player tab) to update the board.</span>';
+  if (B.pitch_from === 'estimate') return '<span class="warn">The pitch outline here is only a guess drawn around where the players moved. Mark the two goals on the Player tab to put the real pitch here.</span>';
+  const z = B.zones, pos = (P.position || '').toLowerCase(); let t = '';
+  if (z) { const want = pos.includes('left') ? 0 : pos.includes('right') ? 2 : -1;
+    if (want >= 0 && z.lanes[want] < Math.max(z.lanes[2 - want], .34)) t += `<span class="warn">By these estimates he was not mostly in the ${P.position} area. Position across the pitch is the least certain part; if the attack arrow points the wrong way, press "Swap ends" on the Player tab.</span>`;
+    if (z.inside < .85) t += ` <span class="warn">${Math.round((1 - z.inside) * 100)}% of his positions fall outside this pitch, so the pitch marks or the estimates are off.</span>`; }
+  return t;
+}
 function renderBoard() {
   const B = P.board, mv = P.movement, s = P.summary;
-  $('boardnote').innerHTML = !B ? 'Mark a player and run the analysis (Player tab) to fill the board.'
-    : P.stale ? '<span class="warn">Marks changed since this analysis. Run it again to update the board.</span>'
-    : B.pitch_from === 'estimate' ? '<span class="warn">The pitch here is only an estimate drawn around where the players moved, so the lines are not in their real place. Mark the pitch on the Player tab to fix this.</span>'
-    : `${B.format}-a-side pitch from your marked ${B.pitch_from}.` + (B.zones ? zoneText(B) : '');
-  $('boardbox').classList.toggle('hidden', !B); $('tiles').classList.toggle('hidden', !B); $('pace').classList.toggle('hidden', !B);
+  $('boardnote').innerHTML = !B ? 'Mark a player and run the analysis (Player tab) to fill the board.' : boardWarnings(B);
+  for (const id of ['boardbox', 'tiles', 'pace', 'legend', 'headline', 'views']) $(id).classList.toggle('hidden', !B);
   if (!B) return;
+  const who = $('pname').value && $('pname').value !== 'PLAYER' ? $('pname').value : 'The player';
   $('boardtitle').textContent = [$('pname').value || 'PLAYER', P.position, `${P.format}-a-side`].filter(Boolean).join(' · ');
-  const nruns = Object.values(mv.runs).reduce((a, b) => a + b, 0);
-  const acc = s.pass_accuracy === null ? 'not tagged' : s.pass_accuracy + '%';
-  $('tiles').innerHTML = [[`${mv.distance_m} m`, 'distance (estimate)'], [`${mv.fastest_kmh} km/h`, 'fastest (estimate)'], [nruns, 'runs'],
-    [s.moments, 'moments on the ball'], [`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'correct passes (your tags)'], [acc, 'pass accuracy'],
-    [`${s.good_decisions} / ${s.good_decisions + s.better_options}`, 'good decisions (your tags)'], [`${s.goals} · ${s.assists} · ${s.dangerous_attacks}`, 'goals · assists · dangerous attacks']]
-    .map(([a, b]) => `<div class="stat"><b>${a}</b><span>${b}</span></div>`).join('');
+  const nruns = B.runs.length, acc = s.pass_accuracy === null ? '–' : s.pass_accuracy + '%';
+  const tile = ([a, b], cls = '') => `<div class="stat ${cls}"><b>${a}</b><span>${b}</span></div>`;
+  $('tiles').innerHTML = '<div class="cap">Movement · measured from the video (estimates)</div>'
+    + [[`${mv.distance_m} m`, 'distance covered'], [`${mv.fastest_kmh} km/h`, 'top speed'], [nruns, 'runs'], [s.moments, 'moments on the ball']].map(t => tile(t)).join('')
+    + '<div class="cap">With the ball · counted from your tags</div>'
+    + [[`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'passes that reached a teammate'], [acc, 'pass accuracy'], [`${s.good_decisions} / ${s.good_decisions + s.better_options}`, 'good decisions'],
+       [`${s.goals} · ${s.assists} · ${s.dangerous_attacks}`, 'goals · assists · dangerous attacks']].map(t => tile(t, 'tag')).join('');
   $('pace').innerHTML = mv.pace.map(p => `<div><div>${Math.round(p.share * 100)}% ${p.label}</div><div class="bar"><i style="width:${p.share * 100}%"></i></div></div>`).join('');
 
-  const [lox, loy, hix, hiy] = B.pitch, pad = 3.5;
-  const dpr = window.devicePixelRatio || 1, W = bc.clientWidth || 900;
-  const k = W / (hix - lox + 2 * pad), H = Math.round((hiy - loy + 2 * pad) * k);
+  const show = {heat: view === 'where' || view === 'all', runs: view === 'runs' || view === 'all', ball: view === 'ball' || view === 'all'};
+  const [lox, loy, hix, hiy] = B.pitch, L = hix - lox, Wd = hiy - loy, at = B.attack || 1, real = B.pitch_from !== 'estimate';
+  const dpr = window.devicePixelRatio || 1, W = bc.clientWidth || 900, padX = 44, padT = 62, padB = 44;
+  const k = (W - 2 * padX) / L, H = Math.round(Wd * k + padT + padB);
   bc.width = W * dpr; bc.height = H * dpr; bc.style.height = H + 'px'; bx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const X = x => (x - lox + pad) * k, Y = y => H - (y - loy + pad) * k;
-  // surround and pitch
-  bx.fillStyle = '#0c1016'; bx.fillRect(0, 0, W, H);
-  const L = hix - lox, Wd = hiy - loy, n = 10;
-  for (let i = 0; i < n; i++) { bx.fillStyle = i % 2 ? '#1f5a3a' : '#1b5235'; bx.fillRect(X(lox + L * i / n), Y(hiy), L / n * k + 1, Wd * k); }
-  bx.strokeStyle = 'rgba(255,255,255,.92)'; bx.lineWidth = 2.5; bx.lineJoin = 'round';
-  bx.strokeRect(X(lox), Y(hiy), L * k, Wd * k);
-  bx.beginPath(); bx.moveTo(X(lox + L / 2), Y(hiy)); bx.lineTo(X(lox + L / 2), Y(loy)); bx.stroke();
-  const M = B.markings || {box_depth: L * .15, box_width: Wd * .55, goal_width: Math.min(5, Wd * .2), circle: Math.min(5, Wd * .16)};
-  bx.beginPath(); bx.arc(X(lox + L / 2), Y(loy + Wd / 2), M.circle * k, 0, 7); bx.stroke();
-  bx.fillStyle = '#fff'; bx.beginPath(); bx.arc(X(lox + L / 2), Y(loy + Wd / 2), 3, 0, 7); bx.fill();
-  const boxD = M.box_depth, boxW = M.box_width, goalW = M.goal_width;
-  for (const side of [0, 1]) {
-    const x0 = side ? hix - boxD : lox;
-    if (B.pitch_from !== 'estimate') bx.strokeRect(X(x0), Y(loy + Wd / 2 + boxW / 2), boxD * k, boxW * k);
-    const gx = side ? hix : lox - 1.2;
-    if (B.pitch_from !== 'estimate') { bx.lineWidth = 4; bx.strokeRect(X(gx), Y(loy + Wd / 2 + goalW / 2), 1.2 * k, goalW * k); bx.lineWidth = 2.5; }
-  }
-  // heat map
-  if ($('L-heat').checked) {
-    // time spent per patch of ground, smoothed, then coloured from little (blue) to a lot (red)
+  const X = x => padX + (x - lox) * k, Y = y => padT + (hiy - y) * k;
+  const FONT = '-apple-system, "Helvetica Neue", sans-serif';
+
+  // ---- surround and grass
+  const bg = bx.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, W * .75); bg.addColorStop(0, '#131a25'); bg.addColorStop(1, '#090c11');
+  bx.fillStyle = bg; bx.fillRect(0, 0, W, H);
+  const dim = view === 'where';       // darker grass under the heat map, so the colours stand out
+  const stripes = 12;
+  for (let i = 0; i < stripes; i++) { bx.fillStyle = dim ? (i % 2 ? '#173a2a' : '#143325') : (i % 2 ? '#237a48' : '#1f6e41'); bx.fillRect(X(lox + L * i / stripes), Y(hiy), L / stripes * k + 1, Wd * k); }
+  const sheen = bx.createLinearGradient(0, Y(hiy), 0, Y(loy)); sheen.addColorStop(0, 'rgba(255,255,255,.05)'); sheen.addColorStop(1, 'rgba(0,0,0,.14)');
+  bx.fillStyle = sheen; bx.fillRect(X(lox), Y(hiy), L * k, Wd * k);
+
+  // ---- heat map (under the lines)
+  let cells = null;
+  if (show.heat) {
     const cell = 4, gw = Math.ceil(W / cell), gh = Math.ceil(H / cell), grid = new Float32Array(gw * gh);
-    const sig = 1.7 * k / cell, rad = Math.ceil(sig * 3);
+    const sig = 1.6 * k / cell, rad = Math.ceil(sig * 3);
+    cells = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     for (const [x, y] of B.points) {
       const cx = X(x) / cell, cy = Y(y) / cell;
       for (let j = Math.max(0, Math.floor(cy - rad)); j <= Math.min(gh - 1, cy + rad); j++)
         for (let i = Math.max(0, Math.floor(cx - rad)); i <= Math.min(gw - 1, cx + rad); i++)
           grid[j * gw + i] += Math.exp(-((i - cx) ** 2 + (j - cy) ** 2) / (2 * sig * sig));
+      const u = Math.min(2, Math.max(0, Math.floor((x - lox) / L * 3))), w = Math.min(2, Math.max(0, Math.floor((hiy - y) / Wd * 3)));
+      cells[w * 3 + u] += 1 / B.points.length;
     }
     let mx = 1e-9; for (const g of grid) if (g > mx) mx = g;
     const h = document.createElement('canvas'); h.width = gw; h.height = gh; const hx = h.getContext('2d');
@@ -489,85 +537,129 @@ function renderBoard() {
       const t = Math.sqrt(grid[q] / mx), i = q * 4; if (t < .12) continue;
       let j = 1; while (ramp[j][0] < t) j++;
       const [t0, c0] = ramp[j - 1], [t1, c1] = ramp[j], u = (t - t0) / (t1 - t0);
-      d[i] = c0[0] + (c1[0] - c0[0]) * u; d[i + 1] = c0[1] + (c1[1] - c0[1]) * u; d[i + 2] = c0[2] + (c1[2] - c0[2]) * u; d[i + 3] = 255 * Math.min(.82, (t - .12) * 1.5 + .12);
+      d[i] = c0[0] + (c1[0] - c0[0]) * u; d[i + 1] = c0[1] + (c1[1] - c0[1]) * u; d[i + 2] = c0[2] + (c1[2] - c0[2]) * u; d[i + 3] = 255 * Math.min(view === 'all' ? .5 : .85, (t - .12) * 1.5 + .12);
     }
-    hx.putImageData(img, 0, 0); bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = 'high'; bx.drawImage(h, 0, 0, gw * cell, gh * cell);
-    // lines again, faint, so the markings stay readable through the heat
-    bx.strokeStyle = 'rgba(255,255,255,.55)'; bx.lineWidth = 1.5; bx.strokeRect(X(lox), Y(hiy), L * k, Wd * k);
-    bx.beginPath(); bx.moveTo(X(lox + L / 2), Y(hiy)); bx.lineTo(X(lox + L / 2), Y(loy)); bx.stroke();
+    hx.putImageData(img, 0, 0); bx.save(); bx.beginPath(); bx.rect(X(lox) - 14, Y(hiy) - 14, L * k + 28, Wd * k + 28); bx.clip();
+    bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = 'high'; bx.drawImage(h, 0, 0, gw * cell, gh * cell); bx.restore();
   }
-  if ($('L-path').checked) {
-    bx.strokeStyle = 'rgba(255,255,255,.35)'; bx.lineWidth = 1.2; bx.beginPath();
-    B.points.forEach(([x, y], i) => { const far = i && B.frames[i] - B.frames[i - 1] > 12; (i && !far) ? bx.lineTo(X(x), Y(y)) : bx.moveTo(X(x), Y(y)); }); bx.stroke();
+
+  // ---- pitch markings
+  const M = B.markings || {box_depth: L * .15, box_width: Wd * .55, goal_width: Math.min(5, Wd * .2), circle: Math.min(5, Wd * .16)};
+  const cy0 = loy + Wd / 2;
+  bx.strokeStyle = '#fff'; bx.lineWidth = 2.5; bx.lineJoin = 'round'; bx.lineCap = 'round';
+  if (!real) bx.setLineDash([10, 8]);
+  bx.strokeRect(X(lox), Y(hiy), L * k, Wd * k); bx.setLineDash([]);
+  bx.beginPath(); bx.moveTo(X(lox + L / 2), Y(hiy)); bx.lineTo(X(lox + L / 2), Y(loy)); bx.stroke();
+  bx.beginPath(); bx.arc(X(lox + L / 2), Y(cy0), M.circle * k, 0, 7); bx.stroke();
+  bx.fillStyle = '#fff'; bx.beginPath(); bx.arc(X(lox + L / 2), Y(cy0), 3.5, 0, 7); bx.fill();
+  if (real) for (const side of [0, 1]) {
+    const x0 = side ? hix - M.box_depth : lox, dir = side ? -1 : 1, gx = side ? hix : lox;
+    bx.strokeRect(X(x0), Y(cy0 + M.box_width / 2), M.box_depth * k, M.box_width * k);
+    bx.beginPath(); bx.arc(X(gx + dir * M.box_depth * .66), Y(cy0), 2.5, 0, 7); bx.fill();
+    // the goal, with a net
+    const gw2 = 1.6 * k, gy = Y(cy0 + M.goal_width / 2), gh2 = M.goal_width * k, gl = side ? X(gx) : X(gx) - gw2;
+    bx.save(); bx.beginPath(); bx.rect(gl, gy, gw2, gh2); bx.clip(); bx.fillStyle = 'rgba(255,255,255,.16)'; bx.fillRect(gl, gy, gw2, gh2);
+    bx.strokeStyle = 'rgba(255,255,255,.5)'; bx.lineWidth = 1; for (let q = -gh2; q < gw2 + gh2; q += 5) { bx.beginPath(); bx.moveTo(gl + q, gy); bx.lineTo(gl + q + gh2, gy + gh2); bx.stroke(); bx.beginPath(); bx.moveTo(gl + q + gh2, gy); bx.lineTo(gl + q, gy + gh2); bx.stroke(); }
+    bx.restore(); bx.strokeStyle = '#fff'; bx.lineWidth = 3; bx.strokeRect(gl, gy, gw2, gh2); bx.lineWidth = 2.5;
   }
+  for (const [cx, cyy, a0] of [[lox, hiy, 0], [hix, hiy, Math.PI / 2], [hix, loy, Math.PI], [lox, loy, -Math.PI / 2]]) { bx.beginPath(); bx.arc(X(cx), Y(cyy), 7, a0, a0 + Math.PI / 2); bx.stroke(); }
+
+  // ---- labels around the pitch
+  const caps = (t, x, y, col = 'rgba(255,255,255,.78)', size = 11.5, align = 'center') => { bx.font = `700 ${size}px ${FONT}`; bx.fillStyle = col; bx.textAlign = align; bx.textBaseline = 'middle'; bx.fillText(t, x, y); };
+  if (B.directed) {
+    const own = at > 0 ? 0 : 1;                       // which end (0 left, 1 right) is his own goal
+    caps('HIS TEAM\'S GOAL', own ? X(hix) : X(lox), 20, '#9fb0c6', 11.5, own ? 'right' : 'left');
+    caps('GOAL THEY ATTACK', own ? X(lox) : X(hix), 20, '#ffc828', 11.5, own ? 'left' : 'right');
+    // a long arrow for the direction of attack
+    const a0 = X(lox + L * .3), a1 = X(lox + L * .7), ay = 38, from = at > 0 ? a0 : a1, to = at > 0 ? a1 : a0, dir = at > 0 ? 1 : -1;
+    const ag = bx.createLinearGradient(from, 0, to, 0); ag.addColorStop(0, 'rgba(255,200,40,0)'); ag.addColorStop(1, '#ffc828');
+    bx.strokeStyle = ag; bx.lineWidth = 4; bx.beginPath(); bx.moveTo(from, ay); bx.lineTo(to - dir * 8, ay); bx.stroke();
+    bx.fillStyle = '#ffc828'; bx.beginPath(); bx.moveTo(to + dir * 4, ay); bx.lineTo(to - dir * 12, ay - 8); bx.lineTo(to - dir * 12, ay + 8); bx.closePath(); bx.fill();
+    caps('HIS TEAM ATTACKS THIS WAY', (a0 + a1) / 2, 20, '#ffc828', 12);
+    caps((at > 0 ? 'LEFT WING' : 'RIGHT WING') + '  ·  far side of the pitch', W / 2, Y(hiy) + 15, 'rgba(255,255,255,.6)', 11);
+    caps((at > 0 ? 'RIGHT WING' : 'LEFT WING') + '  ·  side nearest the camera', W / 2, Y(loy) - 14, 'rgba(255,255,255,.6)', 11);
+  } else {
+    caps('FAR SIDE OF THE PITCH', W / 2, Y(hiy) - 16); caps('SIDE NEAREST THE CAMERA', W / 2, Y(loy) + 18);
+    if (!real) caps('pitch outline is a guess', X(hix) - 8, Y(hiy) + 14, 'rgba(255,200,40,.9)', 11, 'right');
+  }
+  // scale
+  bx.strokeStyle = 'rgba(255,255,255,.8)'; bx.lineWidth = 2; const sy = H - 16, sx = X(lox);
+  bx.beginPath(); bx.moveTo(sx, sy - 4); bx.lineTo(sx, sy); bx.lineTo(sx + 10 * k, sy); bx.lineTo(sx + 10 * k, sy - 4); bx.stroke();
+  caps('10 metres', sx + 10 * k + 8, sy - 1, 'rgba(255,255,255,.7)', 11, 'left');
+
+  // ---- zones: share of his time in each ninth of the pitch
+  if (view === 'where' && cells) {
+    bx.strokeStyle = 'rgba(255,255,255,.3)'; bx.lineWidth = 1; bx.setLineDash([5, 7]);
+    for (const t of [1 / 3, 2 / 3]) { bx.beginPath(); bx.moveTo(X(lox), Y(loy + Wd * t)); bx.lineTo(X(hix), Y(loy + Wd * t)); bx.stroke(); bx.beginPath(); bx.moveTo(X(lox + L * t), Y(hiy)); bx.lineTo(X(lox + L * t), Y(loy)); bx.stroke(); }
+    bx.setLineDash([]);
+    const top = Math.max(...cells);
+    cells.forEach((c, q) => { if (c < .03) return; const x = X(lox + L * ((q % 3) + .5) / 3), y = Y(hiy - Wd * (Math.floor(q / 3) + .5) / 3), big = c === top, t = Math.round(c * 100) + '%';
+      bx.font = `800 ${big ? 30 : 20}px ${FONT}`; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.lineWidth = 5; bx.strokeStyle = 'rgba(8,12,18,.75)'; bx.strokeText(t, x, y); bx.fillStyle = big ? '#fff' : 'rgba(255,255,255,.88)'; bx.fillText(t, x, y); });
+  }
+
   hits = [];
-  const pill = (text, x, y, color) => { bx.font = '600 12px -apple-system, sans-serif'; const w = bx.measureText(text).width + 12;
-    bx.fillStyle = 'rgba(12,16,22,.88)'; bx.beginPath(); bx.roundRect(x - w / 2, y - 10, w, 20, 10); bx.fill();
+  const pill = (text, x, y, color) => { bx.font = `600 12px ${FONT}`; const w = bx.measureText(text).width + 12;
+    bx.fillStyle = 'rgba(12,16,22,.9)'; bx.beginPath(); bx.roundRect(x - w / 2, y - 10, w, 20, 10); bx.fill();
     bx.fillStyle = color; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText(text, x, y + .5); };
-  if ($('L-runs').checked) B.runs.forEach((r, i) => {
-    const x0 = X(r.from[0]), y0 = Y(r.from[1]), x1 = X(r.to[0]), y1 = Y(r.to[1]), ang = Math.atan2(y1 - y0, x1 - x0), col = RUN_C[r.kind];
-    for (const [lw, c] of [[7, 'rgba(8,12,18,.85)'], [3.5, col]]) { bx.strokeStyle = c; bx.lineWidth = lw; bx.lineCap = 'round'; bx.beginPath(); bx.moveTo(x0, y0); bx.lineTo(x1 - 6 * Math.cos(ang), y1 - 6 * Math.sin(ang)); bx.stroke(); }
-    bx.fillStyle = col; bx.strokeStyle = 'rgba(8,12,18,.85)'; bx.lineWidth = 1.5; bx.beginPath(); bx.moveTo(x1 + 4 * Math.cos(ang), y1 + 4 * Math.sin(ang));
-    bx.lineTo(x1 - 13 * Math.cos(ang - .45), y1 - 13 * Math.sin(ang - .45)); bx.lineTo(x1 - 13 * Math.cos(ang + .45), y1 - 13 * Math.sin(ang + .45)); bx.closePath(); bx.fill(); bx.stroke();
-    bx.fillStyle = col; bx.beginPath(); bx.arc(x0, y0, 4, 0, 7); bx.fill();
-    pill(`${Math.round(r.length_m)} m`, (x0 + x1) / 2, (y0 + y1) / 2 - 13, col);
-    hits.push({x: (x0 + x1) / 2, y: (y0 + y1) / 2, x0, y0, x1, y1, frame: r.frame, text: `${RUN_NAME[r.kind]} · ${r.length_m} m · up to ${r.top_kmh} km/h · at ${mmss(timeOf(r.frame))}`});
-  });
-  for (const gpt of (B.goals || [])) { bx.fillStyle = '#46e1ff'; bx.beginPath(); bx.arc(X(gpt[0]), Y(gpt[1]), 6, 0, 7); bx.fill(); }
-  if ($('L-ball').checked) P.moments.forEach((m, i) => {
+  // ---- runs
+  const dirCount = {forward: 0, back: 0, across: 0};
+  const runColour = r => B.directed ? DIR_C[runDir(r, at)] : RUN_C[r.kind];
+  B.runs.forEach(r => dirCount[runDir(r, at)]++);
+  if (show.runs) {
+    const longest = [...B.runs].sort((a, b) => b.length_m - a.length_m).slice(0, view === 'all' ? 3 : 6);
+    B.runs.forEach(r => {
+      const x0 = X(r.from[0]), y0 = Y(r.from[1]), x1 = X(r.to[0]), y1 = Y(r.to[1]), ang = Math.atan2(y1 - y0, x1 - x0), col = runColour(r);
+      const g = bx.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, col + '55'); g.addColorStop(1, col);
+      bx.lineCap = 'round'; bx.strokeStyle = 'rgba(8,12,18,.8)'; bx.lineWidth = 8; bx.beginPath(); bx.moveTo(x0, y0); bx.lineTo(x1 - 6 * Math.cos(ang), y1 - 6 * Math.sin(ang)); bx.stroke();
+      bx.save(); bx.shadowColor = col; bx.shadowBlur = 10; bx.strokeStyle = g; bx.lineWidth = 4.5; bx.beginPath(); bx.moveTo(x0, y0); bx.lineTo(x1 - 8 * Math.cos(ang), y1 - 8 * Math.sin(ang)); bx.stroke();
+      bx.fillStyle = col; bx.beginPath(); bx.moveTo(x1 + 5 * Math.cos(ang), y1 + 5 * Math.sin(ang)); bx.lineTo(x1 - 15 * Math.cos(ang - .42), y1 - 15 * Math.sin(ang - .42)); bx.lineTo(x1 - 15 * Math.cos(ang + .42), y1 - 15 * Math.sin(ang + .42)); bx.closePath(); bx.fill(); bx.restore();
+      bx.fillStyle = '#0c1016'; bx.strokeStyle = col; bx.lineWidth = 2.5; bx.beginPath(); bx.arc(x0, y0, 4.5, 0, 7); bx.fill(); bx.stroke();
+      if (longest.includes(r)) pill(`${Math.round(r.length_m)} m`, (x0 + x1) / 2, (y0 + y1) / 2 - 15, col);
+      hits.push({x: (x0 + x1) / 2, y: (y0 + y1) / 2, x0, y0, x1, y1, frame: r.frame, text: `${B.directed ? DIR_NAME[runDir(r, at)] : RUN_NAME[r.kind]} · ${r.length_m} m · up to ${r.top_kmh} km/h · at ${mmss(timeOf(r.frame))}`});
+    });
+  }
+  // ---- moments on the ball
+  if (show.ball) P.moments.forEach((m, i) => {
     if (m.outcome === 'not a touch') return;
     let j = 0, best = 1e9; B.frames.forEach((f, q) => { const d = Math.abs(f - m.frame); if (d < best) { best = d; j = q; } });
     const x = X(B.points[j][0]), y = Y(B.points[j][1]);
-    const col = m.outcome === 'good pass' ? '#5ae678' : (m.outcome === 'bad pass' || m.outcome === 'lost ball') ? '#ff5a5a' : '#ffffff';
-    bx.fillStyle = 'rgba(8,12,18,.9)'; bx.beginPath(); bx.arc(x, y, 14, 0, 7); bx.fill();
-    bx.strokeStyle = col; bx.lineWidth = 3; bx.beginPath(); bx.arc(x, y, 12.5, 0, 7); bx.stroke();
-    bx.fillStyle = col; bx.font = '700 13px -apple-system, sans-serif'; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText(i + 1, x, y + .5);
-    if (m.result) pill(RESULT_BADGE[m.result][0], x, y - 26, RESULT_BADGE[m.result][1]);
-    hits.push({x, y, r: 16, frame: m.frame, back: 2.5, idx: j, moment: true, text: `On the ball #${i + 1} · ${m.outcome || 'not tagged yet'}${m.result ? ' · ended with ' + m.result : ''} · at ${mmss(timeOf(m.frame))}`});
+    const col = m.outcome === 'good pass' ? '#5ae678' : (m.outcome === 'bad pass' || m.outcome === 'lost ball') ? '#ff5a5a' : m.outcome ? '#ffc828' : '#ffffff';
+    bx.save(); bx.shadowColor = col; bx.shadowBlur = 12; bx.fillStyle = 'rgba(8,12,18,.92)'; bx.beginPath(); bx.arc(x, y, 15, 0, 7); bx.fill(); bx.restore();
+    bx.strokeStyle = col; bx.lineWidth = 3; bx.beginPath(); bx.arc(x, y, 13.5, 0, 7); bx.stroke();
+    bx.fillStyle = col; bx.font = `800 14px ${FONT}`; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText(i + 1, x, y + .5);
+    if (m.result) pill(RESULT_BADGE[m.result][0], x, y - 28, RESULT_BADGE[m.result][1]);
+    else if (view === 'ball' && m.outcome) pill(m.outcome, x, y - 28, col);
+    hits.push({x, y, r: 17, frame: m.frame, back: 2.5, idx: j, moment: true, text: `On the ball #${i + 1} · ${m.outcome || 'not tagged yet'}${m.result ? ' · ended with ' + m.result : ''} · at ${mmss(timeOf(m.frame))}`});
   });
-  // labels on the board itself
-  bx.font = '600 12px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.7)'; bx.textAlign = 'center'; bx.textBaseline = 'middle';
-  if (B.directed) {
-    const at = B.attack || 1, ends = at > 0 ? ['OWN GOAL', 'GOAL ATTACKED'] : ['GOAL ATTACKED', 'OWN GOAL'];
-    bx.fillText((at > 0 ? 'LEFT WING' : 'RIGHT WING') + ' · far side', W / 2, Y(hiy) - 12); bx.fillText((at > 0 ? 'RIGHT WING' : 'LEFT WING') + ' · camera side', W / 2, Y(loy) + 13);
-    bx.save(); bx.translate(X(lox) - 26, Y(loy + Wd / 2)); bx.rotate(-Math.PI / 2); bx.fillText(ends[0], 0, 0); bx.restore();
-    bx.save(); bx.translate(X(hix) + 26, Y(loy + Wd / 2)); bx.rotate(Math.PI / 2); bx.fillText(ends[1], 0, 0); bx.restore();
-    const ax = X(lox + L / 2), ay = Y(hiy) + 22; bx.fillStyle = 'rgba(255,255,255,.85)'; bx.font = '700 12px -apple-system, sans-serif';
-    bx.fillText(at > 0 ? 'ATTACKING  ⟶' : '⟵  ATTACKING', ax, ay);
-    // thirds across the pitch, so the wings are visible as places
-    bx.strokeStyle = 'rgba(255,255,255,.28)'; bx.lineWidth = 1; bx.setLineDash([6, 8]);
-    for (const t of [1 / 3, 2 / 3]) { bx.beginPath(); bx.moveTo(X(lox), Y(loy + Wd * t)); bx.lineTo(X(hix), Y(loy + Wd * t)); bx.stroke(); }
-    bx.setLineDash([]);
-    if (B.zones) { bx.font = '700 15px -apple-system, sans-serif'; bx.textAlign = 'left';
-      ['left channel', 'centre', 'right channel'].forEach((n, i) => { const row = at > 0 ? i : 2 - i, tx = X(lox) + 10; bx.fillStyle = 'rgba(255,255,255,.9)'; bx.fillText(`${Math.round(B.zones.lanes[i] * 100)}%`, tx, Y(hiy - Wd * (row + .5) / 3) - 8);
-        bx.font = '11px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.65)'; bx.fillText(n, tx, Y(hiy - Wd * (row + .5) / 3) + 9); bx.font = '700 15px -apple-system, sans-serif'; }); bx.textAlign = 'center'; }
-  } else { bx.fillText('FAR SIDE', W / 2, Y(hiy) - 12); bx.fillText('CAMERA SIDE', W / 2, Y(loy) + 13); }
-  // legend
-  const items = Object.entries(mv.runs).map(([kind, c]) => [RUN_C[kind], `${c} × ${RUN_NAME[kind].toLowerCase()}`]);
-  const lw = 268, lh = 62 + items.length * 20 + 48, lx = W - lw - 14, ly = 14;
-  bx.fillStyle = 'rgba(12,16,22,.86)'; bx.beginPath(); bx.roundRect(lx, ly, lw, lh, 10); bx.fill();
-  bx.textAlign = 'left'; bx.fillStyle = '#8e9bb0'; bx.font = '600 11px -apple-system, sans-serif'; bx.fillText('TIME SPENT', lx + 12, ly + 16);
-  const g = bx.createLinearGradient(lx + 12, 0, lx + lw - 12, 0); [[0, '#2878ff'], [.35, '#3cdcaa'], [.6, '#ffdc3c'], [.82, '#ff8228'], [1, '#eb2828']].forEach(([t, c]) => g.addColorStop(t, c));
-  bx.fillStyle = g; bx.beginPath(); bx.roundRect(lx + 12, ly + 26, lw - 24, 8, 4); bx.fill();
-  bx.fillStyle = '#e8edf4'; bx.font = '11px -apple-system, sans-serif'; bx.fillText('little', lx + 12, ly + 46); bx.textAlign = 'right'; bx.fillText('a lot', lx + lw - 12, ly + 46); bx.textAlign = 'left';
-  let yy = ly + 66;
-  for (const [c, t] of items) { bx.strokeStyle = c; bx.lineWidth = 3.5; bx.beginPath(); bx.moveTo(lx + 12, yy); bx.lineTo(lx + 34, yy); bx.stroke(); bx.fillStyle = '#e8edf4'; bx.font = '12px -apple-system, sans-serif'; bx.fillText(t, lx + 42, yy + .5); yy += 20; }
-  bx.strokeStyle = '#fff'; bx.lineWidth = 2; bx.beginPath(); bx.arc(lx + 23, yy + 2, 8, 0, 7); bx.stroke(); bx.fillStyle = '#e8edf4'; bx.fillText('moment on the ball (number = order)', lx + 42, yy + 2.5);
-  bx.fillStyle = '#ffc828'; bx.beginPath(); bx.arc(lx + 23, yy + 24, 6, 0, 7); bx.fill(); bx.fillStyle = '#e8edf4'; bx.fillText('the player now (follows the video)', lx + 42, yy + 24.5);
-  // scale
-  bx.strokeStyle = '#fff'; bx.lineWidth = 2.5; bx.beginPath(); bx.moveTo(16, H - 16); bx.lineTo(16 + 10 * k, H - 16); bx.stroke();
-  bx.fillStyle = '#e8edf4'; bx.font = '12px -apple-system, sans-serif'; bx.textAlign = 'left'; bx.fillText('10 m', 22 + 10 * k, H - 16);
+
+  // ---- the sentence above the board and the key below it
+  const pct = v => Math.round(v * 100) + '%', sw = (cls, style) => `<i class="sw ${cls}" style="${style}"></i>`;
+  const nowKey = `<span>${sw('dot', 'background:#ffc828')}the player right now (moves with the video)</span>`;
+  const z = B.zones; let head = '', key = '';
+  if (view === 'where') {
+    const q = cells.indexOf(Math.max(...cells)), col = q % 3, row = Math.floor(q / 3);
+    const third = B.directed ? ['defending third', 'middle third', 'attacking third'][at > 0 ? col : 2 - col] : ['left part', 'middle', 'right part'][col];
+    const lane = row === 1 ? 'centre' : B.directed ? ((row === 0) === (at > 0) ? 'left wing' : 'right wing') : (row === 0 ? 'far side' : 'near side');
+    head = `${who} spent the most time in the ${third}, ${lane} (${pct(cells[q])} of the time).`
+      + (z ? `<small>Across the pitch: left ${pct(z.lanes[0])} · centre ${pct(z.lanes[1])} · right ${pct(z.lanes[2])}. Along it: defending third ${pct(z.thirds[0])} · middle ${pct(z.thirds[1])} · attacking third ${pct(z.thirds[2])}.</small>` : '<small>Each number is the share of his time in that ninth of the pitch.</small>');
+    key = `<span>${sw('ramp', '')}less time → more time</span><span><b>%</b>&nbsp;share of his time in each ninth of the pitch</span>` + nowKey;
+  } else if (view === 'runs') {
+    const total = Math.round(B.runs.reduce((a, r) => a + r.length_m, 0)), long = Math.round(Math.max(0, ...B.runs.map(r => r.length_m)));
+    head = `${nruns} runs, ${total} m in total; the longest was ${long} m.` + (B.directed ? `<small>${dirCount.forward} forward · ${dirCount.back} back toward his own goal · ${dirCount.across} across the pitch. The arrow shows where each run ended; click one to watch it.</small>` : '<small>The arrow shows where each run ended; click one to watch it.</small>');
+    key = B.directed ? Object.keys(DIR_C).map(d => `<span>${sw('', 'background:' + DIR_C[d])}${DIR_NAME[d].toLowerCase()} (${dirCount[d]})</span>`).join('')
+      : Object.entries(mv.runs).map(([kd, c]) => `<span>${sw('', 'background:' + RUN_C[kd])}${RUN_NAME[kd].toLowerCase()} (${c})</span>`).join('');
+    key += nowKey;
+  } else if (view === 'ball') {
+    head = `${s.moments} moments on the ball` + (s.untagged ? `, ${s.untagged} still to tag.` : '.') + `<small>The number is the order they happened in; the dashed gold line is how he arrived. Click a number to watch it, then tag it on the "On the ball" tab.</small>`;
+    key = `<span>${sw('ring', 'border-color:#fff')}not tagged yet</span><span>${sw('ring', 'border-color:#5ae678')}good pass</span><span>${sw('ring', 'border-color:#ff5a5a')}bad pass or lost ball</span><span>${sw('ring', 'border-color:#ffc828')}dribble or shot</span>` + nowKey;
+  } else {
+    head = `${who}: ${mv.distance_m} m covered, ${nruns} runs, ${s.moments} moments on the ball.<small>Colour = where he spent his time · arrows = his three longest runs are labelled · numbers = moments on the ball. Use the buttons above for one thing at a time.</small>`;
+    key = `<span>${sw('ramp', '')}less time → more time</span><span>${sw('', 'background:#4ade80')}run</span><span>${sw('ring', 'border-color:#fff')}moment on the ball</span>` + nowKey;
+  }
+  $('headline').innerHTML = head; $('legend').innerHTML = key;
   // keep the finished picture; the moving parts are drawn over it every frame
   const still = document.createElement('canvas'); still.width = bc.width; still.height = bc.height; still.getContext('2d').drawImage(bc, 0, 0);
   BV = {X, Y, k, W, H, dpr, still, fps: (P.times.length - 1) / P.times[P.times.length - 1]};
-}
-function zoneText(B) {
-  const z = B.zones, pct = v => Math.round(v * 100) + '%', pos = (P.position || '').toLowerCase();
-  let t = ` Time in the left channel ${pct(z.lanes[0])}, centre ${pct(z.lanes[1])}, right channel ${pct(z.lanes[2])}; own third ${pct(z.thirds[0])}, middle ${pct(z.thirds[1])}, attacking third ${pct(z.thirds[2])}.`;
-  const want = pos.includes('left') ? 0 : pos.includes('right') ? 2 : -1;
-  if (want >= 0 && z.lanes[want] < Math.max(z.lanes[2 - want], .34)) t += ` <span class="warn">By these estimates he was not mostly in the ${P.position} area. How far across the pitch he is, is the least certain part of the estimate; if the attack arrow points the wrong way, press Swap ends.</span>`;
-  if (z.inside < .85) t += ` <span class="warn">${pct(1 - z.inside)} of his positions fall outside this pitch, so the marks or the position estimates are off.</span>`;
-  return t;
 }
 function animateBoard(ts) {
   requestAnimationFrame(animateBoard);
