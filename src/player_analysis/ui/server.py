@@ -291,15 +291,13 @@ def analyse(pid: str, say) -> None:
     pitch, marked = marked_pitch(pid, geometry(pid))
     if pitch:  # the user marked the real pitch: draw everything on it
         centre = pitch["centre"]
-        if pitch["directed"]:   # attack runs left to right; the left wing is at the top
-            along = pitch["axis"]
-            across = np.array([-along[1], along[0]])
-        else:
-            along = pitch["axis"] if pitch["axis"][0] >= 0 else -pitch["axis"]
-            across = np.array([-along[1], along[0]])
-            if across[1] < 0:
-                across = -across
+        # drawn as the camera sees it: its left on the left, the far side at the top
+        along = pitch["axis"] if pitch["axis"][0] >= 0 else -pitch["axis"]
+        across = np.array([-along[1], along[0]])
+        if across[1] < 0:
+            across = -across
         basis = np.array([along, across])
+    attack = 1 if not pitch or float(pitch["axis"] @ basis[0]) >= 0 else -1
 
     def turn(xy):
         return (np.asarray(xy, float) - centre) @ basis.T
@@ -330,7 +328,7 @@ def analyse(pid: str, say) -> None:
     board = {
         "pitch": [round(float(v), 2) for v in (*lo, *hi)],
         "pitch_from": pitch["from"] if pitch else "estimate",
-        "directed": bool(pitch and pitch["directed"]),
+        "directed": bool(pitch and pitch["directed"]), "attack": attack,
         "goals": [[round(float(v), 2) for v in turn(g)] for g in marked["goal"]],
         "camera": [round(float(v), 2) for v in turn([0.0, 0.0])],
         "frames": [int(f) for f in frames[::2]],
@@ -356,8 +354,8 @@ def analyse(pid: str, say) -> None:
         inside = float(((pts >= lo - 3) & (pts <= hi + 3)).all(axis=1).mean())
         thirds = np.bincount((u * 3).astype(int), minlength=3) / len(u)
         lanes = np.bincount((w * 3).astype(int), minlength=3) / len(w)
-        board["zones"] = {"thirds": [round(float(v), 3) for v in thirds],        # own -> attacking
-                          "lanes": [round(float(v), 3) for v in lanes[::-1]],    # left -> right
+        board["zones"] = {"thirds": [round(float(v), 3) for v in thirds[::attack]],  # own -> attack
+                          "lanes": [round(float(v), 3) for v in lanes[::-attack]],   # left -> right
                           "inside": round(inside, 3)}
     write(d / "board.json", board)
 
@@ -537,6 +535,16 @@ def remove_pitch_points(pid: str, all: bool = False):
     pts = read(d / "pitch.json", [])
     write(d / "pitch.json", [] if all else pts[:-1])
     return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/pitch/swap")
+def swap_ends(pid: str):
+    """The team attacks the other way: exchange the two goal marks."""
+    d = folder(pid)
+    pts = read(d / "pitch.json", [])
+    goals = [p for p in pts if p["kind"] == "goal"]
+    write(d / "pitch.json", [p for p in pts if p["kind"] != "goal"] + goals[::-1])
+    return {"ok": len(goals) == 2}
 
 
 @app.get("/api/projects/{pid}/pitch")

@@ -146,10 +146,11 @@
     <div class="row">
       <button id="pcorner">Mark corners</button>
       <button id="pgoal">Mark goals</button>
+      <button id="pswap">Swap ends</button>
       <button id="pundo">Undo</button>
       <button id="pclear">Clear</button>
     </div>
-    <div class="note"><b>Quickest: mark the two goals.</b> Press "Mark goals", pause where a goal is in view and click the middle of its goal line on the grass: <b>first the goal his team defends, then the goal they attack</b> (they can be at different moments). The pitch is drawn from the goals with the right shape for the format, attacking left to right on the board, with the left wing at the top. Marking the four corners as well makes the width exact. The pitch is drawn in blue over the video so you can check it lines up.</div>
+    <div class="note"><b>Quickest: mark the two goals.</b> Press "Mark goals", pause where a goal is in view and click the middle of its goal line on the grass: <b>first the goal his team defends, then the goal they attack</b> (they can be at different moments). The board is drawn as the camera sees the pitch, with an arrow for the direction his team attacks; if the arrow points the wrong way, press "Swap ends". Marking the four corners as well makes the width exact. The pitch is drawn in blue over the video so you can check it lines up.</div>
     <h2>Analysis</h2>
     <button class="primary" id="analyse">Run analysis</button>
     <div id="job" class="note"></div>
@@ -335,6 +336,7 @@ $('undo').onclick = async () => { await api(`/api/projects/${P.id}/marks`, 'DELE
 $('reset').onclick = async () => { await api(`/api/projects/${P.id}/marks?all=true`, 'DELETE'); refresh(); };
 const setMode = m => { pitchMode = pitchMode === m ? null : m; if (pitchMode) { v.pause(); $('hint').textContent = `Marking ${m}s: pause where one is in view and click it on the ground.`; } loadPitch(); };
 $('pcorner').onclick = () => setMode('corner'); $('pgoal').onclick = () => setMode('goal');
+$('pswap').onclick = async () => { await api(`/api/projects/${P.id}/pitch/swap`, 'POST'); await refresh(); if (P.board) $('analyse').click(); };
 $('pundo').onclick = async () => { await api(`/api/projects/${P.id}/pitch`, 'DELETE'); refresh(); };
 $('pclear').onclick = async () => { await api(`/api/projects/${P.id}/pitch?all=true`, 'DELETE'); refresh(); };
 const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45, format: parseInt($('pformat').value), position: $('pposition').value});
@@ -526,18 +528,19 @@ function renderBoard() {
   // labels on the board itself
   bx.font = '600 12px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.7)'; bx.textAlign = 'center'; bx.textBaseline = 'middle';
   if (B.directed) {
-    bx.fillText('LEFT WING', W / 2, Y(hiy) - 12); bx.fillText('RIGHT WING', W / 2, Y(loy) + 13);
-    bx.save(); bx.translate(X(lox) - 26, Y(loy + Wd / 2)); bx.rotate(-Math.PI / 2); bx.fillText('OWN GOAL', 0, 0); bx.restore();
-    bx.save(); bx.translate(X(hix) + 26, Y(loy + Wd / 2)); bx.rotate(Math.PI / 2); bx.fillText('GOAL ATTACKED', 0, 0); bx.restore();
+    const at = B.attack || 1, ends = at > 0 ? ['OWN GOAL', 'GOAL ATTACKED'] : ['GOAL ATTACKED', 'OWN GOAL'];
+    bx.fillText((at > 0 ? 'LEFT WING' : 'RIGHT WING') + ' · far side', W / 2, Y(hiy) - 12); bx.fillText((at > 0 ? 'RIGHT WING' : 'LEFT WING') + ' · camera side', W / 2, Y(loy) + 13);
+    bx.save(); bx.translate(X(lox) - 26, Y(loy + Wd / 2)); bx.rotate(-Math.PI / 2); bx.fillText(ends[0], 0, 0); bx.restore();
+    bx.save(); bx.translate(X(hix) + 26, Y(loy + Wd / 2)); bx.rotate(Math.PI / 2); bx.fillText(ends[1], 0, 0); bx.restore();
     const ax = X(lox + L / 2), ay = Y(hiy) + 22; bx.fillStyle = 'rgba(255,255,255,.85)'; bx.font = '700 12px -apple-system, sans-serif';
-    bx.fillText('ATTACKING  ⟶', ax, ay);
+    bx.fillText(at > 0 ? 'ATTACKING  ⟶' : '⟵  ATTACKING', ax, ay);
     // thirds across the pitch, so the wings are visible as places
     bx.strokeStyle = 'rgba(255,255,255,.28)'; bx.lineWidth = 1; bx.setLineDash([6, 8]);
     for (const t of [1 / 3, 2 / 3]) { bx.beginPath(); bx.moveTo(X(lox), Y(loy + Wd * t)); bx.lineTo(X(hix), Y(loy + Wd * t)); bx.stroke(); }
     bx.setLineDash([]);
     if (B.zones) { bx.font = '700 15px -apple-system, sans-serif'; bx.textAlign = 'left';
-      ['left channel', 'centre', 'right channel'].forEach((n, i) => { bx.fillStyle = 'rgba(255,255,255,.9)'; bx.fillText(`${Math.round(B.zones.lanes[i] * 100)}%`, X(lox) + 10, Y(hiy - Wd * (i + .5) / 3) - 8);
-        bx.font = '11px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.65)'; bx.fillText(n, X(lox) + 10, Y(hiy - Wd * (i + .5) / 3) + 9); bx.font = '700 15px -apple-system, sans-serif'; }); bx.textAlign = 'center'; }
+      ['left channel', 'centre', 'right channel'].forEach((n, i) => { const row = at > 0 ? i : 2 - i, tx = X(lox) + 10; bx.fillStyle = 'rgba(255,255,255,.9)'; bx.fillText(`${Math.round(B.zones.lanes[i] * 100)}%`, tx, Y(hiy - Wd * (row + .5) / 3) - 8);
+        bx.font = '11px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.65)'; bx.fillText(n, tx, Y(hiy - Wd * (row + .5) / 3) + 9); bx.font = '700 15px -apple-system, sans-serif'; }); bx.textAlign = 'center'; }
   } else { bx.fillText('FAR SIDE', W / 2, Y(hiy) - 12); bx.fillText('CAMERA SIDE', W / 2, Y(loy) + 13); }
   // legend
   const items = Object.entries(mv.runs).map(([kind, c]) => [RUN_C[kind], `${c} × ${RUN_NAME[kind].toLowerCase()}`]);
@@ -562,7 +565,7 @@ function zoneText(B) {
   const z = B.zones, pct = v => Math.round(v * 100) + '%', pos = (P.position || '').toLowerCase();
   let t = ` Time in the left channel ${pct(z.lanes[0])}, centre ${pct(z.lanes[1])}, right channel ${pct(z.lanes[2])}; own third ${pct(z.thirds[0])}, middle ${pct(z.thirds[1])}, attacking third ${pct(z.thirds[2])}.`;
   const want = pos.includes('left') ? 0 : pos.includes('right') ? 2 : -1;
-  if (want >= 0 && z.lanes[want] < Math.max(z.lanes[2 - want], .34)) t += ` <span class="warn">This does not look like a ${P.position}: check that the goals were marked in the right order (own goal first) and on the right pitch.</span>`;
+  if (want >= 0 && z.lanes[want] < Math.max(z.lanes[2 - want], .34)) t += ` <span class="warn">By these estimates he was not mostly in the ${P.position} area. How far across the pitch he is, is the least certain part of the estimate; if the attack arrow points the wrong way, press Swap ends.</span>`;
   if (z.inside < .85) t += ` <span class="warn">${pct(1 - z.inside)} of his positions fall outside this pitch, so the marks or the position estimates are off.</span>`;
   return t;
 }
