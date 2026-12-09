@@ -171,7 +171,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), ctx = c.getContext('2d');
-let P = null, path = new Map(), paused = [], poll = null, currentMoment = -1, G = null, pitchMode = null;
+let P = null, path = new Map(), paused = {people: []}, poll = null, currentMoment = -1, G = null, pitchMode = null;
 
 const api = async (url, method = 'GET', body) => {
   const r = await fetch(url, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
@@ -284,8 +284,13 @@ function draw() {
     for (const w of G.points) { const q = project(w, f); if (!q) continue; ctx.fillStyle = '#46e1ff'; ctx.strokeStyle = '#0c1016'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(q[0], q[1], 11, 0, 7); ctx.fill(); ctx.stroke(); }
   }
   if (v.paused) {
-    ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2;
-    for (const b of paused) ctx.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+    for (const q of paused.people) {
+      const b = q.box, free = q.free && paused.known;
+      ctx.strokeStyle = q.side === 'opponent' ? 'rgba(255,90,170,.95)' : free ? '#3df08a' : q.side === 'own' ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.3)';
+      ctx.lineWidth = free ? 5 : q.side === 'other' ? 1.5 : 2.5; ctx.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+      if (free) { const t = 'FREE' + (q.ahead_m > 3 ? ' ▲' : ''); ctx.font = '700 22px -apple-system, sans-serif'; const w = ctx.measureText(t).width + 14, x = (b[0] + b[2]) / 2;
+        ctx.fillStyle = '#3df08a'; ctx.beginPath(); ctx.roundRect(x - w / 2, b[1] - 34, w, 28, 8); ctx.fill(); ctx.fillStyle = '#06240f'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, x, b[1] - 19); }
+    }
   }
   $('seek').value = v.duration ? 1000 * v.currentTime / v.duration : 0;
   $('clock').textContent = `${mmss(v.currentTime)} / ${mmss(v.duration || 0)}`;
@@ -296,11 +301,11 @@ loop();
 async function showPeople() {
   if (!P || !P.ready || !v.paused) return;
   paused = await api(`/api/projects/${P.id}/people?frame=${frameAt(v.currentTime)}`);
-  $('hint').textContent = 'Paused. Click the player to mark them.';
+  $('hint').textContent = 'Paused. Click the player to mark them.' + (paused.known ? ` Pink boxes: opponents (${paused.opponents}). Green: teammates who look free (${paused.free} of ${paused.teammates}).` : '');
   draw();
 }
 v.onpause = showPeople; v.onseeked = () => { showPeople(); draw(); };
-v.onplay = () => { paused = []; $('hint').textContent = ''; $('play').textContent = 'Pause'; };
+v.onplay = () => { paused = {people: []}; $('hint').textContent = ''; $('play').textContent = 'Pause'; };
 v.addEventListener('pause', () => $('play').textContent = 'Play');
 $('play').onclick = () => v.paused ? v.play() : v.pause();
 $('back').onclick = () => { v.currentTime = Math.max(0, v.currentTime - 5); };
@@ -390,7 +395,15 @@ function renderSide() {
     const lab = document.createElement('small'); lab.textContent = 'ended with:'; lab.style.cssText = 'color:var(--muted);align-self:center;margin-right:2px'; rr.appendChild(lab);
     for (const t of P.results) rr.appendChild(chip(t, m.result === t, '',
       async () => { await api(`/api/projects/${P.id}/moments/${i}`, 'POST', {result: m.result === t ? null : t}); refresh(); }));
-    d.append(o, dd, rr); box.appendChild(d);
+    const op = document.createElement('div'); op.className = 'note'; op.style.margin = '8px 0 0';
+    if (m.options) { const q = m.options, n = k => `${k} teammate${k === 1 ? '' : 's'}`;
+      op.innerHTML = `<b>What the picture shows:</b> ` + (q.pressure_m === null ? 'no opponent in view' : `nearest opponent about ${Math.round(q.pressure_m)} m away`)
+        + `; ${q.teammates ? `${q.free} of ${n(q.teammates)} in view looked free` : 'no teammates in view'}`
+        + (q.forward !== null && q.free ? `, ${q.forward} of them further up the pitch` : '') + '.'
+        + (q.free && q.pressure_m !== null && q.pressure_m < 3 ? ' <span class="warn">Under pressure with a pass on: worth checking.</span>' : '')
+        + ' Pause on the moment to see them in green.'; }
+    else op.textContent = 'The player was not being followed at this moment, so the options are not known.';
+    d.append(o, dd, rr, op); box.appendChild(d);
   });
   if (!P.moments.length) box.innerHTML = '<div class="note">None yet. Run the analysis on the Player tab, or add moments yourself.</div>';
 

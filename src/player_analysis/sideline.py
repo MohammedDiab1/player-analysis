@@ -295,3 +295,59 @@ def report(target, name, track, run_table, moments, fps, clip_s):
     texts.add((x, yy + 62), "read from this footage: watch reel.mp4 to judge.", "small", TURN_C)
     cv2.imwrite(target, texts.flush(img))
     return target
+
+
+# ------------------------------------------------------------------ teams and options
+
+FREE_SPACE_M = 3.0     # no opponent this close: the teammate has room to receive
+LANE_M = 1.5           # an opponent this close to the line of the pass blocks it
+OPTION_RANGE_M = (3.0, 30.0)
+BYSTANDER_M = 7.0      # closer to the camera than this: someone watching from the line
+
+
+def pink_bib(top: np.ndarray) -> np.ndarray:
+    """Is this top (median L, a, b as OpenCV stores them) a pink bib? Red tops
+    have more yellow in them (b), white ones less red (a), blue ones less yellow."""
+    top = np.atleast_2d(top)
+    return (top[:, 1] >= 136) & (top[:, 2] >= 118) & (top[:, 2] <= 148) & (top[:, 0] >= 160)
+
+
+def scene(people: pd.DataFrame, yaw: np.ndarray, width: int, frame_height: int,
+          height_m: float) -> tuple[np.ndarray, np.ndarray]:
+    """Everyone's estimated ground position and side: 1 opponent (pink bib),
+    0 own team, -1 not counted (cut off by the picture or watching from the line)."""
+    focal = FOCAL_PX_AT_1920 * width / 1920
+    tall = (people["y1"] - people["y0"]).groupby(people["track_id"]).transform(
+        lambda v: v.rolling(9, center=True, min_periods=1).median()).to_numpy()
+    mid = ((people["x0"] + people["x1"]) / 2).to_numpy()
+    off = np.arctan((mid - width / 2) / focal)
+    depth = focal * height_m / np.maximum(8.0, tall)
+    ang = yaw[np.minimum(people["frame"].to_numpy(), len(yaw) - 1)] + off
+    xy = np.column_stack([depth / np.cos(off) * np.sin(ang), depth / np.cos(off) * np.cos(ang)])
+    top = people.groupby("track_id")[["c0", "c1", "c2"]].transform("median").to_numpy()
+    side = pink_bib(top).astype(int)
+    side[(people["y1"].to_numpy() >= frame_height - 6) | (depth < BYSTANDER_M)] = -1
+    return xy, side
+
+
+def options(me: np.ndarray, own: np.ndarray, opp: np.ndarray,
+            attack: np.ndarray | None = None) -> tuple[list[dict], float | None]:
+    """For each teammate: how far, how much room, whether the pass is open, and
+    how far up the pitch (when the attacking direction is known). Also how close
+    the nearest opponent is to the player."""
+    out = []
+    for q in own:
+        line = q - me
+        dist = float(np.linalg.norm(line))
+        space = float(np.hypot(*(opp - q).T).min()) if len(opp) else 99.0
+        lane = 99.0
+        if len(opp) and dist > 0:
+            t = np.clip((opp - me) @ line / dist ** 2, 0, 1)
+            lane = float(np.hypot(*(opp - (me + t[:, None] * line)).T)[(t > 0.1)].min(initial=99.0))
+        ahead = float(line @ attack) if attack is not None else None
+        out.append({"dist_m": round(dist, 1), "space_m": round(min(space, 99.0), 1),
+                    "ahead_m": None if ahead is None else round(ahead, 1),
+                    "free": bool(OPTION_RANGE_M[0] <= dist <= OPTION_RANGE_M[1]
+                                 and space >= FREE_SPACE_M and lane >= LANE_M)})
+    pressure = float(np.hypot(*(opp - me).T).min()) if len(opp) else None
+    return out, pressure

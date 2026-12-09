@@ -33,6 +33,8 @@ app = FastAPI(title="player-analysis")
 _people: dict = {}
 _jobs: dict = {}
 _geometry: dict = {}
+_paths: dict = {}
+_scenes: dict = {}
 _work = threading.Lock()   # one heavy job at a time
 
 
@@ -71,7 +73,85 @@ def path_of(pid: str) -> dict:
     marks = read(d / "marks.json", [])
     if not marks:
         return {}
-    return follow.follow(people_of(pid), marks, read(d / "project.json", {})["fps"])
+    key = marks_key(marks)
+    if pid not in _paths or _paths[pid][0] != key:
+        _paths[pid] = (key, follow.follow(people_of(pid), marks,
+                                          read(d / "project.json", {})["fps"]))
+    return _paths[pid][1]
+
+
+def options_at(pid: str, frame: int) -> dict:
+    """Who is where at this moment: opponents (pink bibs), teammates, and which
+    teammates look free for a pass from the followed player."""
+    import numpy as np
+
+    d = folder(pid)
+    meta = read(d / "project.json", {})
+    people = people_of(pid)
+    if not (d / "camera.csv").exists():
+        return {"people": [], "known": False}
+    geo = geometry(pid)
+    key = (id(people), meta.get("height_m", 1.45))
+    if pid not in _scenes or _scenes[pid][0] != key:
+        _scenes[pid] = (key, sideline.scene(people.df, geo["yaw"], meta["width"], meta["height"],
+                                            geo["height_m"]))
+    xy, side = _scenes[pid][1]
+    rows = list(people.rows_at.get(frame, []))
+    mine = path_of(pid).get(frame)
+    out = [{"box": [int(v) for v in people.box[r]],
+            "side": "player" if r == mine else {1: "opponent", 0: "own", -1: "other"}[int(side[r])]}
+           for r in rows]
+    if mine is None:
+        return {"people": out, "known": False}
+    pitch, _ = marked_pitch(pid, geo)
+    attack = pitch["axis"] if pitch and pitch["directed"] else None
+    own = [i for i, r in enumerate(rows) if side[r] == 0 and r != mine]
+    opp = [i for i, r in enumerate(rows) if side[r] == 1 and r != mine]
+    # other groups train on the same field: keep the people in this game only
+    if pitch:
+        a = pitch["axis"]
+        half = np.array([pitch["length"] / 2, pitch["width"] / 2]) + 4
+
+        def inside(i):
+            rel = xy[rows[i]] - pitch["centre"]
+            return bool((np.abs([rel @ a, rel @ np.array([-a[1], a[0]])]) <= half).all())
+        own, opp = [i for i in own if inside(i)], [i for i in opp if inside(i)]
+    players = int(meta.get("format", 7))
+    game = np.median(np.vstack([xy[[rows[i] for i in opp]].reshape(-1, 2), xy[[mine]]]), axis=0)
+
+    def nearest(group, most):
+        return sorted(group, key=lambda i: float(np.hypot(*(xy[rows[i]] - game))))[:most]
+    own, opp = nearest(own, players - 1), nearest(opp, players)
+    for i, q in enumerate(out):
+        if q["side"] != "player" and i not in own and i not in opp:
+            q["side"] = "other"
+    opp = [rows[i] for i in opp]
+    found, pressure = sideline.options(xy[mine], xy[[rows[i] for i in own]].reshape(-1, 2),
+                                       xy[opp].reshape(-1, 2), attack)
+    for i, o in zip(own, found):
+        out[i].update(o)
+    free = [o for o in found if o["free"]]
+    return {"people": out, "known": True, "free": len(free), "teammates": len(found),
+            "opponents": len(opp), "pressure_m": None if pressure is None else round(pressure, 1),
+            "forward": sum(o["ahead_m"] is not None and o["ahead_m"] > 3 for o in free)
+            if attack is not None else None}
+
+
+def moment_options(pid: str, frame: int, fps: float) -> dict | None:
+    """The picture around a moment on the ball: the most-seen count over half a second,
+    since single frames miss people."""
+    import numpy as np
+
+    seen = [o for o in (options_at(pid, f) for f in range(frame - int(fps / 4),
+                                                          frame + int(fps / 4) + 1, 2))
+            if o["known"]]
+    if not seen:
+        return None
+    best = max(seen, key=lambda o: o["teammates"] + o["opponents"])
+    near = [o["pressure_m"] for o in seen if o["pressure_m"] is not None]
+    return {"free": best["free"], "teammates": best["teammates"], "opponents": best["opponents"],
+            "forward": best["forward"],
+            "pressure_m": round(float(np.median(near)), 1) if near else None}
 
 
 def marks_key(marks: list) -> str:
@@ -362,6 +442,9 @@ def project(pid: str):
     marks = read(d / "marks.json", [])
     moments = read(d / "moments.json", [])
     ready = (d / "people.csv").exists() and "times" in meta and (d / "proxy.mp4").exists()
+    if ready and marks:
+        for m in moments:
+            m["options"] = moment_options(pid, m["frame"], meta["fps"])
     if not ready and _jobs.get(pid, {}).get("state") != "running":
         start(pid, "starting", lambda say: prepare(pid, say))   # pick up where it stopped
     return {
@@ -397,9 +480,7 @@ def player_path(pid: str):
 
 @app.get("/api/projects/{pid}/people")
 def people_at(pid: str, frame: int):
-    people = people_of(pid)
-    idx = people.rows_at.get(frame, [])
-    return [[int(v) for v in people.box[r]] for r in idx]
+    return options_at(pid, frame)
 
 
 class Mark(BaseModel):
