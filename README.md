@@ -29,6 +29,19 @@ open out/demo/events.mp4
 
 Tracking takes about 15 seconds per second of video on an M-series Mac.
 
+## The app
+
+```bash
+player-analysis ui
+```
+
+Opens a page in the browser with every video in one place. Add a video by its
+path, click a player in the video to follow them, run the analysis, and get an
+analysis board (pitch with heat map, runs by direction, moments on the ball)
+next to the video. Tag each moment (good pass, bad pass, lost ball, good
+decision, better option) and the pass and decision counts update. Everything
+stays on your computer.
+
 ## Commands
 
 `run` chains the four steps; each can also be run alone.
@@ -86,6 +99,8 @@ src/player_analysis/
     render.py       coaching video
     player.py       one player: spotlight video, reel and report
     follow.py       mark and follow one player in any video (no pitch needed)
+    sideline.py     estimated movement for hand-held footage (heat map, runs)
+    ui/             the local web app
     paths.py        where models and data live
     validation/     scoring against hand-labelled games
 tests/              unit tests on synthetic play (no video or models needed)

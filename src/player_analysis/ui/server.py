@@ -1,0 +1,446 @@
+"""Local web app: every video and its analysis in one place.
+
+    player-analysis ui            # then open http://127.0.0.1:8765
+
+Each video is a project folder under out/ holding project.json, a browser-
+friendly copy of the video, the people found in it, the marks on the chosen
+player, and the report. Nothing leaves this computer.
+"""
+
+import json
+import os
+import re
+import subprocess
+import threading
+import traceback
+from pathlib import Path
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel
+
+from .. import follow, paths, sideline
+
+OUT = Path(os.environ.get("PLAYER_ANALYSIS_OUT", paths.REPO / "out"))
+STATIC = Path(__file__).parent / "static"
+OUTCOMES = ["good pass", "bad pass", "lost ball", "dribble", "shot", "not a touch"]
+DECISIONS = ["good decision", "better option"]
+FILES = {"proxy.mp4": "video/mp4"}
+
+app = FastAPI(title="player-analysis")
+_people: dict = {}
+_jobs: dict = {}
+_work = threading.Lock()   # one heavy job at a time
+
+
+# ------------------------------------------------------------------ storage
+
+def folder(pid: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", pid) or not (OUT / pid / "project.json").exists():
+        raise HTTPException(404, "no such video")
+    return OUT / pid
+
+
+def read(path: Path, default):
+    if path.exists():
+        with open(path) as f:
+            return json.load(f)
+    return default
+
+
+def write(path: Path, value) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump(value, f)
+    os.replace(tmp, path)
+
+
+def people_of(pid: str) -> follow.People:
+    d = folder(pid)
+    stamp = (d / "people.csv").stat().st_mtime
+    if pid not in _people or _people[pid][0] != stamp:
+        _people[pid] = (stamp, follow.People(pd.read_csv(d / "people.csv")))
+    return _people[pid][1]
+
+
+def path_of(pid: str) -> dict:
+    d = folder(pid)
+    marks = read(d / "marks.json", [])
+    if not marks:
+        return {}
+    return follow.follow(people_of(pid), marks, read(d / "project.json", {})["fps"])
+
+
+def marks_key(marks: list) -> str:
+    return json.dumps(marks, sort_keys=True)
+
+
+# ------------------------------------------------------------------ jobs
+
+def start(pid: str, label: str, work) -> None:
+    if _jobs.get(pid, {}).get("state") == "running":
+        raise HTTPException(409, "already working on this video")
+    _jobs[pid] = {"state": "running", "step": label, "progress": 0.0, "error": None}
+
+    def run():
+        with _work:
+            try:
+                work(lambda step, p=0.0: _jobs[pid].update(step=step, progress=float(p)))
+                _jobs[pid].update(state="done", progress=1.0)
+            except Exception as e:  # shown in the page
+                traceback.print_exc()
+                _jobs[pid].update(state="failed", error=str(e))
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def prepare(pid: str, say) -> None:
+    """Browser copy of the video, frame times, and everyone in every frame."""
+    d = OUT / pid
+    meta = read(d / "project.json", {})
+    src = meta["source"]
+    if not (d / "proxy.mp4").exists():
+        say("making a copy the browser can play")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", src, "-an", "-c:v",
+                        "h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p",
+                        "-fps_mode", "passthrough", "-movflags", "+faststart",
+                        str(d / "proxy.tmp.mp4")], check=True)
+        os.replace(d / "proxy.tmp.mp4", d / "proxy.mp4")
+    if "times" not in meta:
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                              "-show_entries", "packet=pts_time", "-of", "csv=p=0",
+                              str(d / "proxy.mp4")], capture_output=True, text=True, check=True)
+        times = sorted(float(v.strip(",")) for v in out.stdout.split() if v.strip(","))
+        info = follow.sv.VideoInfo.from_video_path(src)
+        meta.update(times=[round(t, 4) for t in times], width=info.width, height=info.height,
+                    fps=follow.true_fps(src))
+        write(d / "project.json", meta)
+    if not (d / "people.csv").exists():
+        follow.find_people(src, "mps", "yolo11m.pt", str(d / "people.csv.tmp"),
+                           lambda p: say("finding everyone in the video", p))
+        os.replace(d / "people.csv.tmp", d / "people.csv")
+
+
+def analyse(pid: str, say) -> None:
+    """Movement, runs and moments on the ball for the marked player, and the
+    data for the board drawn in the page."""
+    import numpy as np
+
+    d = OUT / pid
+    meta = read(d / "project.json", {})
+    marks = read(d / "marks.json", [])
+    fps, width = meta["fps"], meta["width"]
+    height_m = meta.get("height_m", 1.45)
+    people = people_of(pid)
+    path = follow.follow(people, marks, fps)
+
+    say("measuring camera movement")
+    if (d / "camera.csv").exists():
+        cam = pd.read_csv(d / "camera.csv")
+    else:
+        cam = sideline.camera_motion(meta["source"], people.frames)
+        cam.to_csv(d / "camera.csv", index=False, float_format="%.2f")
+    key = f"{len(path)}_{sum(path) % 100000}"
+    ball_file = d / f"ball_near_{key}.csv"
+    if ball_file.exists():
+        ball = pd.read_csv(ball_file)
+    else:
+        ball = follow.find_ball_near(meta["source"], people, path, "mps",
+                                     lambda p: say("looking for the ball around the player", p))
+        ball.to_csv(ball_file, index=False, float_format="%.2f")
+
+    say("working out movement", 0.95)
+    track = sideline.ground_track({f: people.box[r] for f, r in path.items()}, cam, width,
+                                  fps, height_m)
+    # everyone near the player, to judge which way the pitch runs and how big it is
+    focal = sideline.FOCAL_PX_AT_1920 * width / 1920
+    yaw = -(cam["dx"].cumsum() / focal).to_numpy()
+    df = people.df
+    ok = (df["y1"] < meta["height"] - 6) & (df["frame"] < len(yaw)) & (df.index % 5 == 0)
+    b = people.box[ok.to_numpy()]
+    off = np.arctan(((b[:, 0] + b[:, 2]) / 2 - width / 2) / focal)
+    reach = focal * height_m / np.maximum(8.0, b[:, 3] - b[:, 1]) / np.cos(off)
+    ang = yaw[df.loc[ok, "frame"].to_numpy()] + off
+    everyone = np.column_stack([reach * np.sin(ang), reach * np.cos(ang)])
+    centre = track[["x", "y"]].median().to_numpy()
+    near = everyone[np.hypot(*(everyone - centre).T) < 28]
+    mine = track[["x", "y"]].to_numpy()
+    basis = np.linalg.svd(near - near.mean(axis=0), full_matrices=False)[2] \
+        if len(near) > 50 else np.eye(2)
+    if basis[0][0] < 0:  # keep the camera's left on the board's left
+        basis[0] = -basis[0]
+    if basis[1][1] < 0:  # and the far side of the pitch at the top
+        basis[1] = -basis[1]
+
+    def turn(xy):
+        return (np.asarray(xy, float) - centre) @ basis.T
+
+    both = np.vstack([turn(near), turn(mine)]) if len(near) else turn(mine)
+    lo = np.minimum(np.percentile(both, 4, axis=0), np.percentile(turn(mine), 0.5, axis=0)) - 2
+    hi = np.maximum(np.percentile(both, 96, axis=0), np.percentile(turn(mine), 99.5, axis=0)) + 2
+
+    runs = sideline.runs(track, fps, basis[0])
+    moments_found = sideline.ball_moments(ball, fps)
+    old = read(d / "moments.json", [])
+    moments = [m for m in old if m["source"] == "manual"]
+    for s, e in moments_found:
+        frame = int((s + e) // 2)
+        was = next((m for m in old if m["source"] == "auto" and abs(m["frame"] - frame) <= fps), {})
+        moments.append({"frame": frame, "source": "auto", "outcome": was.get("outcome"),
+                        "decision": was.get("decision")})
+    write(d / "moments.json", sorted(moments, key=lambda m: m["frame"]))
+
+    pts = turn(mine)
+    frames = track.index.to_numpy()
+    board = {
+        "pitch": [round(float(v), 2) for v in (*lo, *hi)],
+        "camera": [round(float(v), 2) for v in turn([0.0, 0.0])],
+        "frames": [int(f) for f in frames[::2]],
+        "points": [[round(float(x), 2), round(float(y), 2)] for x, y in pts[::2]],
+        "runs": [],
+    }
+    for r in runs.itertuples():
+        a0, a1 = turn([r.x0, r.y0]), turn([r.x1, r.y1])
+        board["runs"].append({"from": [round(float(v), 2) for v in a0],
+                              "to": [round(float(v), 2) for v in a1], "kind": r.kind,
+                              "frame": int(round(r.start_s * fps)),
+                              "length_m": round(r.length_m, 1),
+                              "top_kmh": round(r.top_speed * 3.6)})
+    write(d / "board.json", board)
+
+    known = max(1, int(track["speed"].notna().sum()))
+    meta["analysed_marks"] = marks_key(marks)
+    meta["movement"] = {
+        "followed_s": round(len(track) / fps),
+        "distance_m": round(float(track["step"].sum())),
+        "fastest_kmh": round(float(track["speed"].quantile(0.99)) * 3.6),
+        "pace": [{"label": n, "share": round(float(((track["speed"] >= a) & (track["speed"] < z))
+                                                   .sum()) / known, 3)}
+                 for n, a, z in sideline.BANDS],
+        "runs": {k: int(v) for k, v in runs["kind"].value_counts().items()} if len(runs) else {},
+    }
+    write(d / "project.json", meta)
+
+
+# ------------------------------------------------------------------ pages and API
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return (STATIC / "index.html").read_text()
+
+
+@app.get("/api/projects")
+def projects():
+    out = []
+    for d in sorted(OUT.glob("*/project.json")):
+        meta = read(d, {})
+        pid = d.parent.name
+        out.append({"id": pid, "title": meta.get("title", pid),
+                    "ready": (d.parent / "people.csv").exists() and "times" in meta
+                    and (d.parent / "proxy.mp4").exists(),
+                    "job": _jobs.get(pid)})
+    return out
+
+
+class NewProject(BaseModel):
+    path: str
+    title: str | None = None
+
+
+@app.post("/api/projects")
+def add_project(body: NewProject):
+    src = Path(os.path.expanduser(body.path.strip().strip("'\"")))
+    if not src.is_file():
+        raise HTTPException(400, f"no file at {src}")
+    pid = base = re.sub(r"[^A-Za-z0-9_-]+", "_", src.stem).strip("_").lower() or "video"
+    n = 2
+    while (OUT / pid).exists():
+        pid, n = f"{base}_{n}", n + 1
+    (OUT / pid).mkdir(parents=True)
+    write(OUT / pid / "project.json", {"source": str(src), "title": body.title or src.name})
+    start(pid, "starting", lambda say: prepare(pid, say))
+    return {"id": pid}
+
+
+def summary(moments: list) -> dict:
+    good = sum(m.get("outcome") == "good pass" for m in moments)
+    bad = sum(m.get("outcome") == "bad pass" for m in moments)
+    touches = [m for m in moments if m.get("outcome") != "not a touch"]
+    return {
+        "moments": len(touches), "untagged": sum(m.get("outcome") is None for m in moments),
+        "good_passes": good, "bad_passes": bad,
+        "pass_accuracy": round(100 * good / (good + bad)) if good + bad else None,
+        "lost_ball": sum(m.get("outcome") == "lost ball" for m in moments),
+        "dribbles": sum(m.get("outcome") == "dribble" for m in moments),
+        "shots": sum(m.get("outcome") == "shot" for m in moments),
+        "good_decisions": sum(m.get("decision") == "good decision" for m in moments),
+        "better_options": sum(m.get("decision") == "better option" for m in moments),
+    }
+
+
+@app.get("/api/projects/{pid}")
+def project(pid: str):
+    d = folder(pid)
+    meta = read(d / "project.json", {})
+    marks = read(d / "marks.json", [])
+    moments = read(d / "moments.json", [])
+    ready = (d / "people.csv").exists() and "times" in meta and (d / "proxy.mp4").exists()
+    if not ready and _jobs.get(pid, {}).get("state") != "running":
+        start(pid, "starting", lambda say: prepare(pid, say))   # pick up where it stopped
+    return {
+        "id": pid, "title": meta.get("title", pid), "ready": ready,
+        "player": meta.get("player", "PLAYER"), "height_m": meta.get("height_m", 1.45),
+        "width": meta.get("width"), "height": meta.get("height"), "times": meta.get("times"),
+        "marks": [m["frame"] for m in marks], "moments": moments, "summary": summary(moments),
+        "movement": meta.get("movement"),
+        "board": read(d / "board.json", None),
+        "stale": bool(marks) and "analysed_marks" in meta
+        and meta["analysed_marks"] != marks_key(marks),
+        "outcomes": OUTCOMES, "decisions": DECISIONS, "job": _jobs.get(pid),
+    }
+
+
+@app.get("/api/projects/{pid}/status")
+def status(pid: str):
+    folder(pid)
+    return _jobs.get(pid) or {"state": "idle"}
+
+
+@app.get("/api/projects/{pid}/path")
+def player_path(pid: str):
+    people, path = people_of(pid), path_of(pid)
+    frames = sorted(path)
+    return {"frames": frames,
+            "boxes": [[int(v) for v in people.box[path[f]]] for f in frames],
+            "total": people.frames}
+
+
+@app.get("/api/projects/{pid}/people")
+def people_at(pid: str, frame: int):
+    people = people_of(pid)
+    idx = people.rows_at.get(frame, [])
+    return [[int(v) for v in people.box[r]] for r in idx]
+
+
+class Mark(BaseModel):
+    frame: int
+    x: float
+    y: float
+
+
+@app.post("/api/projects/{pid}/marks")
+def add_mark(pid: str, body: Mark):
+    d = folder(pid)
+    row = people_of(pid).at(body.frame, body.x, body.y)
+    if row is None:
+        return {"ok": False}
+    marks = read(d / "marks.json", [])
+    write(d / "marks.json", marks + [{"frame": body.frame, "row": int(row)}])
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{pid}/marks")
+def remove_marks(pid: str, all: bool = False):
+    d = folder(pid)
+    marks = read(d / "marks.json", [])
+    write(d / "marks.json", [] if all else marks[:-1])
+    return {"ok": True}
+
+
+class Settings(BaseModel):
+    player: str | None = None
+    height_m: float | None = None
+    title: str | None = None
+
+
+@app.post("/api/projects/{pid}/settings")
+def settings(pid: str, body: Settings):
+    d = folder(pid)
+    meta = read(d / "project.json", {})
+    for key, value in body.model_dump(exclude_none=True).items():
+        meta[key] = value
+    write(d / "project.json", meta)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/analyse")
+def run_analysis(pid: str):
+    d = folder(pid)
+    if not read(d / "marks.json", []):
+        raise HTTPException(400, "mark a player first")
+    start(pid, "starting", lambda say: analyse(pid, say))
+    return {"ok": True}
+
+
+class Moment(BaseModel):
+    frame: int | None = None
+    outcome: str | None = None
+    decision: str | None = None
+
+
+@app.post("/api/projects/{pid}/moments")
+def add_moment(pid: str, body: Moment):
+    d = folder(pid)
+    moments = read(d / "moments.json", [])
+    moments.append({"frame": int(body.frame or 0), "source": "manual", "outcome": None,
+                    "decision": None})
+    write(d / "moments.json", sorted(moments, key=lambda m: m["frame"]))
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/moments/{index}")
+def tag_moment(pid: str, index: int, body: Moment):
+    d = folder(pid)
+    moments = read(d / "moments.json", [])
+    if not 0 <= index < len(moments):
+        raise HTTPException(404, "no such moment")
+    sent = body.model_dump(exclude_unset=True)
+    if "outcome" in sent and sent["outcome"] not in (*OUTCOMES, None):
+        raise HTTPException(400, "unknown outcome")
+    if "decision" in sent and sent["decision"] not in (*DECISIONS, None):
+        raise HTTPException(400, "unknown decision")
+    for key in ("outcome", "decision"):
+        if key in sent:
+            moments[index][key] = sent[key]
+    write(d / "moments.json", moments)
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{pid}/moments/{index}")
+def remove_moment(pid: str, index: int):
+    d = folder(pid)
+    moments = read(d / "moments.json", [])
+    if 0 <= index < len(moments):
+        del moments[index]
+    write(d / "moments.json", moments)
+    return {"ok": True}
+
+
+@app.get("/api/projects/{pid}/file/{name}")
+def file(pid: str, name: str):
+    d = folder(pid)
+    if name not in FILES or not (d / name).exists():
+        raise HTTPException(404, "not there yet")
+    return FileResponse(d / name, media_type=FILES[name])
+
+
+def main(argv=None):
+    import argparse
+    import webbrowser
+
+    import uvicorn
+
+    ap = argparse.ArgumentParser(prog="player-analysis ui")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true")
+    a = ap.parse_args(argv)
+    OUT.mkdir(parents=True, exist_ok=True)
+    if not a.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{a.port}")).start()
+    uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
+
+
+
+if __name__ == "__main__":
+    main()

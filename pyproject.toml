@@ -26,6 +26,8 @@ video = [
     "scikit-learn",
     "tqdm",
     "gdown",
+    "fastapi",
+    "uvicorn",
 ]
 dev = ["pytest", "ruff"]
 

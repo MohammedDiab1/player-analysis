@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Player analysis</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f141c; --panel:#171e29; --line:#273142; --text:#e8edf4; --muted:#8e9bb0;
+          --gold:#ffc828; --good:#5ae678; --bad:#ff5a5a; --blue:#46e1ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, "Helvetica Neue", sans-serif;
+         display:grid; grid-template-columns:230px minmax(0,1fr) 400px; height:100vh; overflow:hidden; }
+  h1 { font-size:13px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); margin:0 0 12px; }
+  h2 { font-size:12px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); margin:18px 0 8px; }
+  aside, section { padding:18px; overflow-y:auto; }
+  aside { background:var(--panel); border-right:1px solid var(--line); }
+  section.side { background:var(--panel); border-left:1px solid var(--line); padding-top:0; }
+  button, input { font:inherit; color:var(--text); }
+  button { background:#222c3b; border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; }
+  button:hover { border-color:#3b4a61; }
+  button.primary { background:var(--gold); color:#141414; border-color:var(--gold); font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  input[type=text], input[type=number] { background:#0f141c; border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:100%; }
+  .video-item { padding:10px 12px; border-radius:8px; cursor:pointer; margin-bottom:4px; word-break:break-word; }
+  .video-item:hover { background:#1e2734; }
+  .video-item.on { background:#243044; }
+  .video-item small { display:block; color:var(--muted); }
+  main { display:flex; flex-direction:column; min-width:0; padding:18px; overflow-y:auto; }
+  #stage { position:relative; background:#000; border-radius:10px; overflow:hidden; line-height:0; }
+  #stage video { width:100%; display:block; }
+  #stage canvas { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; }
+  #controls { display:flex; gap:10px; align-items:center; margin-top:10px; }
+  #seek { flex:1; accent-color:var(--gold); }
+  #clock { color:var(--muted); font-variant-numeric:tabular-nums; min-width:92px; text-align:right; }
+  #hint { color:var(--muted); margin-top:10px; min-height:20px; }
+  #strip { position:relative; height:14px; background:#1b2330; border-radius:7px; margin-top:10px; overflow:hidden; }
+  #strip i { position:absolute; top:0; bottom:0; background:var(--gold); opacity:.8; }
+  #strip b { position:absolute; top:0; bottom:0; width:3px; background:#fff; }
+  .tabs { display:flex; gap:4px; position:sticky; top:0; background:var(--panel); padding:14px 0 10px; z-index:2; }
+  .tabs button { flex:1; background:none; border:none; border-bottom:2px solid transparent; border-radius:0; color:var(--muted); padding:8px 4px; }
+  .tabs button.on { color:var(--text); border-color:var(--gold); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .stat { background:#0f141c; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .stat b { display:block; font-size:22px; font-weight:600; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .moment { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px; background:#0f141c; }
+  .moment.on { border-color:var(--gold); }
+  .moment .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .moment .head a { color:var(--gold); cursor:pointer; font-weight:600; }
+  .moment .head small { color:var(--muted); }
+  .chips { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:6px; }
+  .chip { font-size:12px; padding:4px 9px; border-radius:14px; background:#1b2330; border:1px solid var(--line); cursor:pointer; }
+  .chip.on { background:var(--gold); color:#141414; border-color:var(--gold); font-weight:600; }
+  .chip.on.good { background:var(--good); border-color:var(--good); }
+  .chip.on.bad { background:var(--bad); border-color:var(--bad); color:#fff; }
+  .bar { height:8px; background:#1b2330; border-radius:4px; overflow:hidden; margin:4px 0 10px; }
+  .bar i { display:block; height:100%; background:var(--gold); }
+  .note { color:var(--muted); font-size:12.5px; margin:8px 0; }
+  .warn { color:var(--gold); }
+  #report img { width:100%; border-radius:10px; border:1px solid var(--line); cursor:zoom-in; }
+  #job { margin-top:10px; }
+  #empty { color:var(--muted); margin:auto; text-align:center; max-width:420px; }
+  #boardwrap { margin-top:22px; }
+  #boardhead { display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:10px; }
+  #boardhead h3 { margin:0; font-size:20px; font-weight:600; }
+  #boardhead .layers label { color:var(--muted); margin-left:14px; cursor:pointer; user-select:none; }
+  #tiles { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:8px; margin:12px 0; }
+  #tiles .stat b { font-size:20px; }
+  #boardbox { position:relative; border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#0c1016; }
+  #board { width:100%; display:block; }
+  #tip { position:absolute; pointer-events:none; background:rgba(16,20,28,.95); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:12.5px; white-space:nowrap; transform:translate(-50%,-130%); }
+  #pace { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:14px; margin-top:12px; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Videos</h1>
+  <div id="videos"></div>
+  <h2>Add a video</h2>
+  <input type="text" id="newpath" placeholder="Path, e.g. ~/Downloads/clip.mov">
+  <div class="row" style="margin-top:8px"><button id="add">Add</button></div>
+  <div class="note">Paste the file's path. In Finder: right-click the file, hold Option, choose "Copy as Pathname".</div>
+  <div class="note" id="adderr"></div>
+</aside>
+
+<main>
+  <div id="empty">Choose a video on the left, or add one.</div>
+  <div id="work" class="hidden">
+    <div id="stage"><video id="v" playsinline muted></video><canvas id="c"></canvas></div>
+    <div id="strip" title="Gold: where the player is followed. White: your marks."></div>
+    <div id="controls">
+      <button id="play">Play</button>
+      <button id="back">-5 s</button>
+      <input type="range" id="seek" min="0" max="1000" value="0">
+      <span id="clock">0:00 / 0:00</span>
+    </div>
+    <div id="hint"></div>
+    <div id="boardwrap">
+      <div id="boardhead">
+        <h3>Analysis board</h3>
+        <div class="layers">
+          <label><input type="checkbox" id="L-heat" checked> Heat map</label>
+          <label><input type="checkbox" id="L-runs" checked> Runs</label>
+          <label><input type="checkbox" id="L-ball" checked> On the ball</label>
+          <label><input type="checkbox" id="L-path"> Full path</label>
+        </div>
+      </div>
+      <div id="boardnote" class="note">Mark a player and run the analysis (Player tab) to fill the board.</div>
+      <div id="tiles"></div>
+      <div id="boardbox"><canvas id="board"></canvas><div id="tip" class="hidden"></div></div>
+      <div id="pace"></div>
+      <div class="note">Positions are estimated from the player's size in the picture and the camera's panning, so they are good to a few metres. The pitch outline is fitted around where the players moved; it is not measured. Click a run or a numbered moment to watch it.</div>
+    </div>
+  </div>
+</main>
+
+<section class="side">
+  <div class="tabs">
+    <button data-tab="player" class="on">Player</button>
+    <button data-tab="moments">On the ball</button>
+  </div>
+
+  <div id="tab-player">
+    <h2>Player</h2>
+    <div class="row">
+      <input type="text" id="pname" placeholder="Name" style="flex:1">
+      <input type="number" id="pheight" step="0.01" min="1" max="2.1" style="width:86px" title="Height in metres">
+    </div>
+    <div class="note">Height in metres is used to estimate distances.</div>
+    <h2>Marking</h2>
+    <div class="note" id="markinfo"></div>
+    <div class="row">
+      <button id="undo">Undo last mark</button>
+      <button id="reset">Choose another player</button>
+    </div>
+    <div class="note">Pause, then click the player in the video. Where the gold marker later leaves them or disappears, pause there and click them again.</div>
+    <h2>Analysis</h2>
+    <button class="primary" id="analyse">Run analysis</button>
+    <div id="job" class="note"></div>
+    <div class="note">Estimates movement (heat map, runs) and finds the moments the player is on the ball. Takes a few minutes.</div>
+  </div>
+
+  <div id="tab-moments" class="hidden">
+    <h2>Summary</h2>
+    <div class="stats" id="sum"></div>
+    <div class="note">Passes and decisions are counted from your tags below.</div>
+    <h2>Moments</h2>
+    <div class="row"><button id="addmoment">Add a moment at the current time</button></div>
+    <div class="note">Found moments may include false alarms and miss some touches; tag a false alarm as "not a touch".</div>
+    <div id="moments"></div>
+  </div>
+
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const v = $('v'), c = $('c'), ctx = c.getContext('2d');
+let P = null, path = new Map(), paused = [], poll = null, currentMoment = -1;
+
+const api = async (url, method = 'GET', body) => {
+  const r = await fetch(url, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+};
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+function frameAt(t) {            // nearest frame for a time (videos can have uneven frame timing)
+  const a = P.times; let lo = 0, hi = a.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < t) lo = m + 1; else hi = m; }
+  return lo > 0 && Math.abs(a[lo - 1] - t) < Math.abs(a[lo] - t) ? lo - 1 : lo;
+}
+const timeOf = f => P.times[Math.max(0, Math.min(P.times.length - 1, f))] + 0.001;
+
+async function loadVideos() {
+  const list = await api('/api/projects');
+  $('videos').innerHTML = '';
+  for (const p of list) {
+    const d = document.createElement('div');
+    d.className = 'video-item' + (P && P.id === p.id ? ' on' : '');
+    const state = p.job && p.job.state === 'running' ? `${p.job.step} ${Math.round(p.job.progress * 100)}%` : p.ready ? 'ready' : 'not processed';
+    d.innerHTML = `${p.title}<small>${state}</small>`;
+    d.onclick = () => open(p.id);
+    $('videos').appendChild(d);
+  }
+  if (list.some(p => p.job && p.job.state === 'running')) setTimeout(loadVideos, 2000);
+}
+
+async function open(id) {
+  P = await api(`/api/projects/${id}`);
+  $('empty').classList.toggle('hidden', P.ready);
+  $('work').classList.toggle('hidden', !P.ready);
+  loadVideos();
+  if (!P.ready) { $('empty').textContent = 'This video is still being prepared. It appears here when ready.'; watchJob(); return; }
+  if (v.dataset.id !== id) { v.src = `/api/projects/${id}/file/proxy.mp4`; v.dataset.id = id; }
+  c.width = P.width; c.height = P.height;
+  $('pname').value = P.player; $('pheight').value = P.height_m;
+  await loadPath();
+  renderSide();
+  if (P.job && P.job.state === 'running') watchJob();
+}
+
+async function refresh() {       // reload everything except the video element
+  const id = P.id;
+  P = await api(`/api/projects/${id}`);
+  await loadPath(); renderSide();
+}
+
+async function loadPath() {
+  const r = await api(`/api/projects/${P.id}/path`);
+  path = new Map(r.frames.map((f, i) => [f, r.boxes[i]]));
+  const total = P.times.length, strip = $('strip');
+  strip.innerHTML = '';
+  let start = null, prev = null;
+  const flush = () => { if (start !== null) { const i = document.createElement('i'); i.style.left = (100 * start / total) + '%'; i.style.width = Math.max(.15, 100 * (prev - start + 1) / total) + '%'; strip.appendChild(i); } };
+  for (const f of r.frames) { if (prev === null || f - prev > 8) { flush(); start = f; } prev = f; }
+  flush();
+  for (const f of P.marks) { const b = document.createElement('b'); b.style.left = (100 * f / total) + '%'; strip.appendChild(b); }
+  const pct = Math.round(100 * r.frames.length / total);
+  $('markinfo').innerHTML = P.marks.length
+    ? `${P.marks.length} mark${P.marks.length > 1 ? 's' : ''}. Followed in <b>${pct}%</b> of the video (gold on the bar under the video).`
+    : 'No player marked yet.';
+  draw();
+}
+
+function draw() {
+  if (!P || !P.times) return;
+  const f = frameAt(v.currentTime), box = path.get(f);
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (box) {
+    const [x0, y0, x1, y1] = box, h = y1 - y0, cx = (x0 + x1) / 2;
+    ctx.fillStyle = 'rgba(0,0,0,.42)'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.globalCompositeOperation = 'destination-out';
+    const g = ctx.createRadialGradient(cx, y1 - h / 2, h * .5, cx, y1 - h / 2, h * 2.1);
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = '#ffc828'; ctx.lineWidth = Math.max(3, h * .035);
+    ctx.beginPath(); ctx.ellipse(cx, y1, h * .3, h * .11, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#ffc828'; ctx.beginPath();
+    ctx.moveTo(cx, y0 - 10); ctx.lineTo(cx - 13, y0 - 32); ctx.lineTo(cx + 13, y0 - 32); ctx.fill();
+    const name = $('pname').value || 'PLAYER';
+    ctx.font = '600 24px -apple-system, sans-serif'; ctx.textAlign = 'center';
+    const w = ctx.measureText(name).width + 24;
+    ctx.fillStyle = 'rgba(16,20,28,.9)'; ctx.fillRect(cx - w / 2, y0 - 72, w, 34);
+    ctx.fillStyle = '#ffc828'; ctx.fillText(name, cx, y0 - 47);
+  }
+  if (v.paused) {
+    ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2;
+    for (const b of paused) ctx.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+  }
+  $('seek').value = v.duration ? 1000 * v.currentTime / v.duration : 0;
+  $('clock').textContent = `${mmss(v.currentTime)} / ${mmss(v.duration || 0)}`;
+}
+function loop() { draw(); if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(loop); else requestAnimationFrame(loop); }
+loop();
+
+async function showPeople() {
+  if (!P || !P.ready || !v.paused) return;
+  paused = await api(`/api/projects/${P.id}/people?frame=${frameAt(v.currentTime)}`);
+  $('hint').textContent = 'Paused. Click the player to mark them.';
+  draw();
+}
+v.onpause = showPeople; v.onseeked = () => { showPeople(); draw(); };
+v.onplay = () => { paused = []; $('hint').textContent = ''; $('play').textContent = 'Pause'; };
+v.addEventListener('pause', () => $('play').textContent = 'Play');
+$('play').onclick = () => v.paused ? v.play() : v.pause();
+$('back').onclick = () => { v.currentTime = Math.max(0, v.currentTime - 5); };
+$('seek').oninput = e => { v.currentTime = v.duration * e.target.value / 1000; };
+document.addEventListener('keydown', e => { if (e.code === 'Space' && e.target.tagName !== 'INPUT') { e.preventDefault(); $('play').click(); } });
+
+c.onclick = async e => {
+  if (!P) return;
+  if (!v.paused) { v.pause(); return; }
+  const r = c.getBoundingClientRect();
+  const x = (e.clientX - r.left) * c.width / r.width, y = (e.clientY - r.top) * c.height / r.height;
+  const res = await api(`/api/projects/${P.id}/marks`, 'POST', {frame: frameAt(v.currentTime), x, y});
+  if (!res.ok) { $('hint').textContent = 'Nobody found at that spot. Click inside one of the white boxes.'; return; }
+  $('hint').textContent = 'Marked. Play on and check the gold marker stays on them.';
+  await refresh();
+};
+$('undo').onclick = async () => { await api(`/api/projects/${P.id}/marks`, 'DELETE'); refresh(); };
+$('reset').onclick = async () => { await api(`/api/projects/${P.id}/marks?all=true`, 'DELETE'); refresh(); };
+const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45});
+$('pname').onchange = saveSettings; $('pheight').onchange = saveSettings; $('pname').oninput = draw;
+
+$('analyse').onclick = async () => {
+  try { await saveSettings(); await api(`/api/projects/${P.id}/analyse`, 'POST'); watchJob(); }
+  catch (err) { $('job').textContent = err.message; }
+};
+function watchJob() {
+  clearInterval(poll);
+  const id = P.id;
+  poll = setInterval(async () => {
+    const j = await api(`/api/projects/${id}/status`);
+    if (!P || P.id !== id) { clearInterval(poll); return; }
+    $('analyse').disabled = j.state === 'running';
+    if (j.state === 'running') $('job').textContent = `${j.step}… ${Math.round(j.progress * 100)}%`;
+    else {
+      clearInterval(poll);
+      $('job').innerHTML = j.state === 'failed' ? `<span class="warn">Failed: ${j.error}</span>` : j.state === 'done' ? 'Done.' : '';
+      if (j.state === 'done') { if (P.ready) refresh(); else open(id); loadVideos(); }
+    }
+  }, 1200);
+}
+
+function chip(label, on, cls, click) {
+  const s = document.createElement('span');
+  s.className = 'chip' + (on ? ' on ' + cls : ''); s.textContent = label; s.onclick = click; return s;
+}
+function renderSide() {
+  const s = P.summary, acc = s.pass_accuracy === null ? '–' : s.pass_accuracy + '%';
+  $('sum').innerHTML = [
+    [`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'correct passes'], [acc, 'pass accuracy'],
+    [s.lost_ball, 'ball lost'], [s.moments, 'moments on the ball'],
+    [s.good_decisions, 'good decisions'], [s.better_options, 'better option available'],
+  ].map(([a, b]) => `<div class="stat"><b>${a}</b><span>${b}</span></div>`).join('')
+    + (s.untagged ? `<div class="note warn" style="grid-column:1/3">${s.untagged} moment${s.untagged > 1 ? 's' : ''} not tagged yet.</div>` : '');
+  const box = $('moments'); box.innerHTML = '';
+  P.moments.forEach((m, i) => {
+    const d = document.createElement('div'); d.className = 'moment' + (i === currentMoment ? ' on' : '');
+    const head = document.createElement('div'); head.className = 'head';
+    const a = document.createElement('a'); a.textContent = `▶ ${mmss(timeOf(m.frame))}`;
+    a.onclick = () => { currentMoment = i; v.currentTime = Math.max(0, timeOf(m.frame) - 2.5); v.play(); renderSide(); };
+    const meta = document.createElement('small'); meta.textContent = m.source === 'auto' ? 'found automatically' : 'added by you';
+    const del = document.createElement('small'); del.textContent = '  remove'; del.style.cursor = 'pointer';
+    del.onclick = async () => { await api(`/api/projects/${P.id}/moments/${i}`, 'DELETE'); refresh(); };
+    meta.appendChild(del); head.append(a, meta); d.appendChild(head);
+    const o = document.createElement('div'); o.className = 'chips';
+    for (const t of P.outcomes) o.appendChild(chip(t, m.outcome === t, t === 'good pass' ? 'good' : (t === 'bad pass' || t === 'lost ball') ? 'bad' : '',
+      async () => { await api(`/api/projects/${P.id}/moments/${i}`, 'POST', {outcome: m.outcome === t ? null : t}); refresh(); }));
+    const dd = document.createElement('div'); dd.className = 'chips';
+    for (const t of P.decisions) dd.appendChild(chip(t, m.decision === t, t === 'good decision' ? 'good' : '',
+      async () => { await api(`/api/projects/${P.id}/moments/${i}`, 'POST', {decision: m.decision === t ? null : t}); refresh(); }));
+    d.append(o, dd); box.appendChild(d);
+  });
+  if (!P.moments.length) box.innerHTML = '<div class="note">None yet. Run the analysis on the Player tab, or add moments yourself.</div>';
+
+  renderBoard();
+}
+$('addmoment').onclick = async () => { await api(`/api/projects/${P.id}/moments`, 'POST', {frame: frameAt(v.currentTime)}); refresh(); };
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  for (const t of ['player', 'moments']) $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab);
+});
+$('add').onclick = async () => {
+  $('adderr').textContent = '';
+  try { const r = await api('/api/projects', 'POST', {path: $('newpath').value}); $('newpath').value = ''; await loadVideos(); open(r.id); }
+  catch (err) { $('adderr').textContent = err.message; }
+};
+
+// ------------------------------------------------------------------ analysis board
+const RUN_C = {'straight, along the pitch':'#46e1ff', 'diagonal':'#ffc828', 'straight, across the pitch':'#5ae678', 'curved':'#ff82c8'};
+const RUN_NAME = {'straight, along the pitch':'Straight run along the pitch', 'diagonal':'Diagonal run', 'straight, across the pitch':'Straight run across the pitch', 'curved':'Curved run'};
+const bc = $('board'), bx = bc.getContext('2d');
+let hits = [];
+['heat','runs','ball','path'].forEach(k => $('L-' + k).onchange = renderBoard);
+
+function renderBoard() {
+  const B = P.board, mv = P.movement, s = P.summary;
+  $('boardnote').innerHTML = !B ? 'Mark a player and run the analysis (Player tab) to fill the board.'
+    : P.stale ? '<span class="warn">Marks changed since this analysis. Run it again to update the board.</span>' : '';
+  $('boardbox').classList.toggle('hidden', !B); $('tiles').classList.toggle('hidden', !B); $('pace').classList.toggle('hidden', !B);
+  if (!B) return;
+  const nruns = Object.values(mv.runs).reduce((a, b) => a + b, 0);
+  const acc = s.pass_accuracy === null ? 'not tagged' : s.pass_accuracy + '%';
+  $('tiles').innerHTML = [[`${mv.distance_m} m`, 'distance (estimate)'], [`${mv.fastest_kmh} km/h`, 'fastest (estimate)'], [nruns, 'runs'],
+    [s.moments, 'moments on the ball'], [`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'correct passes (your tags)'], [acc, 'pass accuracy']]
+    .map(([a, b]) => `<div class="stat"><b>${a}</b><span>${b}</span></div>`).join('');
+  $('pace').innerHTML = mv.pace.map(p => `<div><div>${Math.round(p.share * 100)}% ${p.label}</div><div class="bar"><i style="width:${p.share * 100}%"></i></div></div>`).join('');
+
+  const [lox, loy, hix, hiy] = B.pitch, pad = 3.5;
+  const dpr = window.devicePixelRatio || 1, W = bc.clientWidth || 900;
+  const k = W / (hix - lox + 2 * pad), H = Math.round((hiy - loy + 2 * pad) * k);
+  bc.width = W * dpr; bc.height = H * dpr; bc.style.height = H + 'px'; bx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const X = x => (x - lox + pad) * k, Y = y => H - (y - loy + pad) * k;
+  // surround and pitch
+  bx.fillStyle = '#0c1016'; bx.fillRect(0, 0, W, H);
+  const L = hix - lox, Wd = hiy - loy, n = 10;
+  for (let i = 0; i < n; i++) { bx.fillStyle = i % 2 ? '#1f5a3a' : '#1b5235'; bx.fillRect(X(lox + L * i / n), Y(hiy), L / n * k + 1, Wd * k); }
+  bx.strokeStyle = 'rgba(255,255,255,.92)'; bx.lineWidth = 2.5; bx.lineJoin = 'round';
+  bx.strokeRect(X(lox), Y(hiy), L * k, Wd * k);
+  bx.beginPath(); bx.moveTo(X(lox + L / 2), Y(hiy)); bx.lineTo(X(lox + L / 2), Y(loy)); bx.stroke();
+  bx.beginPath(); bx.arc(X(lox + L / 2), Y(loy + Wd / 2), Math.min(5, Wd * .16) * k, 0, 7); bx.stroke();
+  bx.fillStyle = '#fff'; bx.beginPath(); bx.arc(X(lox + L / 2), Y(loy + Wd / 2), 3, 0, 7); bx.fill();
+  const boxD = L * .15, boxW = Wd * .55, goalW = Math.min(5, Wd * .2);
+  for (const side of [0, 1]) {
+    const x0 = side ? hix - boxD : lox;
+    bx.strokeRect(X(x0), Y(loy + Wd / 2 + boxW / 2), boxD * k, boxW * k);
+    const gx = side ? hix : lox - 1.2;
+    bx.lineWidth = 4; bx.strokeRect(X(gx), Y(loy + Wd / 2 + goalW / 2), 1.2 * k, goalW * k); bx.lineWidth = 2.5;
+  }
+  // heat map
+  if ($('L-heat').checked) {
+    // time spent per patch of ground, smoothed, then coloured from little (blue) to a lot (red)
+    const cell = 4, gw = Math.ceil(W / cell), gh = Math.ceil(H / cell), grid = new Float32Array(gw * gh);
+    const sig = 1.7 * k / cell, rad = Math.ceil(sig * 3);
+    for (const [x, y] of B.points) {
+      const cx = X(x) / cell, cy = Y(y) / cell;
+      for (let j = Math.max(0, Math.floor(cy - rad)); j <= Math.min(gh - 1, cy + rad); j++)
+        for (let i = Math.max(0, Math.floor(cx - rad)); i <= Math.min(gw - 1, cx + rad); i++)
+          grid[j * gw + i] += Math.exp(-((i - cx) ** 2 + (j - cy) ** 2) / (2 * sig * sig));
+    }
+    let mx = 1e-9; for (const g of grid) if (g > mx) mx = g;
+    const h = document.createElement('canvas'); h.width = gw; h.height = gh; const hx = h.getContext('2d');
+    const img = hx.createImageData(gw, gh), d = img.data;
+    const ramp = [[0, [40, 120, 255]], [.3, [60, 220, 170]], [.55, [255, 220, 60]], [.8, [255, 130, 40]], [1, [235, 40, 40]]];
+    for (let q = 0; q < grid.length; q++) {
+      const t = Math.sqrt(grid[q] / mx), i = q * 4; if (t < .12) continue;
+      let j = 1; while (ramp[j][0] < t) j++;
+      const [t0, c0] = ramp[j - 1], [t1, c1] = ramp[j], u = (t - t0) / (t1 - t0);
+      d[i] = c0[0] + (c1[0] - c0[0]) * u; d[i + 1] = c0[1] + (c1[1] - c0[1]) * u; d[i + 2] = c0[2] + (c1[2] - c0[2]) * u; d[i + 3] = 255 * Math.min(.82, (t - .12) * 1.5 + .12);
+    }
+    hx.putImageData(img, 0, 0); bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = 'high'; bx.drawImage(h, 0, 0, gw * cell, gh * cell);
+    // lines again, faint, so the markings stay readable through the heat
+    bx.strokeStyle = 'rgba(255,255,255,.55)'; bx.lineWidth = 1.5; bx.strokeRect(X(lox), Y(hiy), L * k, Wd * k);
+    bx.beginPath(); bx.moveTo(X(lox + L / 2), Y(hiy)); bx.lineTo(X(lox + L / 2), Y(loy)); bx.stroke();
+  }
+  if ($('L-path').checked) {
+    bx.strokeStyle = 'rgba(255,255,255,.35)'; bx.lineWidth = 1.2; bx.beginPath();
+    B.points.forEach(([x, y], i) => { const far = i && B.frames[i] - B.frames[i - 1] > 12; (i && !far) ? bx.lineTo(X(x), Y(y)) : bx.moveTo(X(x), Y(y)); }); bx.stroke();
+  }
+  hits = [];
+  const pill = (text, x, y, color) => { bx.font = '600 12px -apple-system, sans-serif'; const w = bx.measureText(text).width + 12;
+    bx.fillStyle = 'rgba(12,16,22,.88)'; bx.beginPath(); bx.roundRect(x - w / 2, y - 10, w, 20, 10); bx.fill();
+    bx.fillStyle = color; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText(text, x, y + .5); };
+  if ($('L-runs').checked) B.runs.forEach((r, i) => {
+    const x0 = X(r.from[0]), y0 = Y(r.from[1]), x1 = X(r.to[0]), y1 = Y(r.to[1]), ang = Math.atan2(y1 - y0, x1 - x0), col = RUN_C[r.kind];
+    for (const [lw, c] of [[7, 'rgba(8,12,18,.85)'], [3.5, col]]) { bx.strokeStyle = c; bx.lineWidth = lw; bx.lineCap = 'round'; bx.beginPath(); bx.moveTo(x0, y0); bx.lineTo(x1 - 6 * Math.cos(ang), y1 - 6 * Math.sin(ang)); bx.stroke(); }
+    bx.fillStyle = col; bx.strokeStyle = 'rgba(8,12,18,.85)'; bx.lineWidth = 1.5; bx.beginPath(); bx.moveTo(x1 + 4 * Math.cos(ang), y1 + 4 * Math.sin(ang));
+    bx.lineTo(x1 - 13 * Math.cos(ang - .45), y1 - 13 * Math.sin(ang - .45)); bx.lineTo(x1 - 13 * Math.cos(ang + .45), y1 - 13 * Math.sin(ang + .45)); bx.closePath(); bx.fill(); bx.stroke();
+    bx.fillStyle = col; bx.beginPath(); bx.arc(x0, y0, 4, 0, 7); bx.fill();
+    pill(`${Math.round(r.length_m)} m`, (x0 + x1) / 2, (y0 + y1) / 2 - 13, col);
+    hits.push({x: (x0 + x1) / 2, y: (y0 + y1) / 2, x0, y0, x1, y1, frame: r.frame, text: `${RUN_NAME[r.kind]} · ${r.length_m} m · up to ${r.top_kmh} km/h · at ${mmss(timeOf(r.frame))}`});
+  });
+  if ($('L-ball').checked) P.moments.forEach((m, i) => {
+    if (m.outcome === 'not a touch') return;
+    let j = 0, best = 1e9; B.frames.forEach((f, q) => { const d = Math.abs(f - m.frame); if (d < best) { best = d; j = q; } });
+    const x = X(B.points[j][0]), y = Y(B.points[j][1]);
+    const col = m.outcome === 'good pass' ? '#5ae678' : (m.outcome === 'bad pass' || m.outcome === 'lost ball') ? '#ff5a5a' : '#ffffff';
+    bx.fillStyle = 'rgba(8,12,18,.9)'; bx.beginPath(); bx.arc(x, y, 14, 0, 7); bx.fill();
+    bx.strokeStyle = col; bx.lineWidth = 3; bx.beginPath(); bx.arc(x, y, 12.5, 0, 7); bx.stroke();
+    bx.fillStyle = col; bx.font = '700 13px -apple-system, sans-serif'; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText(i + 1, x, y + .5);
+    hits.push({x, y, r: 16, frame: m.frame, back: 2.5, text: `On the ball #${i + 1} · ${m.outcome || 'not tagged yet'} · at ${mmss(timeOf(m.frame))}`});
+  });
+  // labels on the board itself
+  bx.font = '600 12px -apple-system, sans-serif'; bx.fillStyle = 'rgba(255,255,255,.7)'; bx.textAlign = 'center'; bx.textBaseline = 'middle';
+  bx.fillText('FAR SIDE', W / 2, Y(hiy) - 12); bx.fillText('CAMERA SIDE', W / 2, Y(loy) + 13);
+  // legend
+  const items = Object.entries(mv.runs).map(([kind, c]) => [RUN_C[kind], `${c} × ${RUN_NAME[kind].toLowerCase()}`]);
+  const lw = 268, lh = 62 + items.length * 20 + 26, lx = W - lw - 14, ly = 14;
+  bx.fillStyle = 'rgba(12,16,22,.86)'; bx.beginPath(); bx.roundRect(lx, ly, lw, lh, 10); bx.fill();
+  bx.textAlign = 'left'; bx.fillStyle = '#8e9bb0'; bx.font = '600 11px -apple-system, sans-serif'; bx.fillText('TIME SPENT', lx + 12, ly + 16);
+  const g = bx.createLinearGradient(lx + 12, 0, lx + lw - 12, 0); [[0, '#2878ff'], [.35, '#3cdcaa'], [.6, '#ffdc3c'], [.82, '#ff8228'], [1, '#eb2828']].forEach(([t, c]) => g.addColorStop(t, c));
+  bx.fillStyle = g; bx.beginPath(); bx.roundRect(lx + 12, ly + 26, lw - 24, 8, 4); bx.fill();
+  bx.fillStyle = '#e8edf4'; bx.font = '11px -apple-system, sans-serif'; bx.fillText('little', lx + 12, ly + 46); bx.textAlign = 'right'; bx.fillText('a lot', lx + lw - 12, ly + 46); bx.textAlign = 'left';
+  let yy = ly + 66;
+  for (const [c, t] of items) { bx.strokeStyle = c; bx.lineWidth = 3.5; bx.beginPath(); bx.moveTo(lx + 12, yy); bx.lineTo(lx + 34, yy); bx.stroke(); bx.fillStyle = '#e8edf4'; bx.font = '12px -apple-system, sans-serif'; bx.fillText(t, lx + 42, yy + .5); yy += 20; }
+  bx.strokeStyle = '#fff'; bx.lineWidth = 2; bx.beginPath(); bx.arc(lx + 23, yy + 2, 8, 0, 7); bx.stroke(); bx.fillStyle = '#e8edf4'; bx.fillText('moment on the ball (number = order)', lx + 42, yy + 2.5);
+  // scale
+  bx.strokeStyle = '#fff'; bx.lineWidth = 2.5; bx.beginPath(); bx.moveTo(16, H - 16); bx.lineTo(16 + 10 * k, H - 16); bx.stroke();
+  bx.fillStyle = '#e8edf4'; bx.font = '12px -apple-system, sans-serif'; bx.textAlign = 'left'; bx.fillText('10 m', 22 + 10 * k, H - 16);
+}
+function hitAt(e) {
+  const r = bc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best = null, bd = 1e9;
+  for (const h of hits) {
+    let d;
+    if (h.r) d = Math.hypot(x - h.x, y - h.y) - 8;
+    else { const vx = h.x1 - h.x0, vy = h.y1 - h.y0, t = Math.max(0, Math.min(1, ((x - h.x0) * vx + (y - h.y0) * vy) / (vx * vx + vy * vy || 1))); d = Math.hypot(x - h.x0 - t * vx, y - h.y0 - t * vy); }
+    if (d < bd) { bd = d; best = h; }
+  }
+  return bd < 11 ? [best, x, y] : [null, x, y];
+}
+bc.onmousemove = e => { const [h, x, y] = hitAt(e), t = $('tip'); t.classList.toggle('hidden', !h); bc.style.cursor = h ? 'pointer' : 'default'; if (h) { t.textContent = h.text + '  ▶'; t.style.left = x + 'px'; t.style.top = y + 'px'; } };
+bc.onmouseleave = () => $('tip').classList.add('hidden');
+bc.onclick = e => { const [h] = hitAt(e); if (h) { v.currentTime = Math.max(0, timeOf(h.frame) - (h.back || 1)); v.play(); $('stage').scrollIntoView({behavior: 'smooth', block: 'start'}); } };
+window.addEventListener('resize', () => P && P.ready && renderBoard());
+loadVideos();
+</script>
+</body>
+</html>

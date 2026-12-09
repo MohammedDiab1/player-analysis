@@ -56,7 +56,15 @@ BAN_S = 2.0
 
 # ------------------------------------------------------------------ people
 
-def find_people(source: str, device: str, model_name: str, target: str) -> pd.DataFrame:
+def true_fps(source: str) -> float:
+    cap = cv2.VideoCapture(source)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    cap.release()
+    return float(fps)
+
+
+def find_people(source: str, device: str, model_name: str, target: str,
+                progress=None) -> pd.DataFrame:
     """Every person in every frame, with a track number and the colour of their top."""
     model = YOLO(str(paths.MODELS / model_name)).to(device=device)
     info = sv.VideoInfo.from_video_path(source)
@@ -68,6 +76,8 @@ def find_people(source: str, device: str, model_name: str, target: str) -> pd.Da
         det = sv.Detections.from_ultralytics(
             model(frame, imgsz=1280, conf=0.2, classes=[0], verbose=False)[0])
         det = tracker.update_with_detections(det)
+        if progress and i % 15 == 0:
+            progress(i / max(1, info.total_frames))
         for box, tid, conf in zip(det.xyxy, det.tracker_id, det.confidence):
             crop = sv.crop_image(frame, box)
             if crop.size == 0 or crop.shape[0] < 8 or crop.shape[1] < 4:
@@ -351,7 +361,7 @@ def main(argv=None):
         print(f"{len(df)} detections, {df['track_id'].nunique()} tracks -> {cache}")
         return
     people = People(df)
-    fps = sv.VideoInfo.from_video_path(a.source).fps
+    fps = true_fps(a.source)
 
     marks_path = os.path.join(a.dir, "marks.json")
     marks = []
@@ -383,12 +393,15 @@ def main(argv=None):
         analyse(a, people, path, fps, target)
 
 
-def find_ball_near(source: str, people: People, path: dict, device: str) -> pd.DataFrame:
+def find_ball_near(source: str, people: People, path: dict, device: str,
+                   progress=None) -> pd.DataFrame:
     """Look for a ball in a zoomed-in square around the player on every followed frame."""
     model = YOLO(str(paths.MODELS / "yolo11x.pt")).to(device=device)
     rows = []
     frames = sv.get_video_frames_generator(source)
     for f, frame in enumerate(tqdm(frames, total=people.frames, desc="looking for the ball")):
+        if progress and f % 15 == 0:
+            progress(f / max(1, people.frames))
         if f not in path:
             continue
         b = people.box[path[f]]
@@ -404,11 +417,12 @@ def find_ball_near(source: str, people: People, path: dict, device: str) -> pd.D
     return pd.DataFrame(rows, columns=["frame", "x", "y", "size", "dx", "dy"])
 
 
-def analyse(a, people: People, path: dict, fps: float, video: str) -> None:
+def analyse(a, people: People, path: dict, fps: float, video: str | None,
+            progress=None) -> None:
     from . import sideline
 
     info = sv.VideoInfo.from_video_path(a.source)
-    marks_tag = f"{len(path)}"
+    marks_tag = f"{len(path)}_{sum(path) % 100000}"
     cam_path = os.path.join(a.dir, "camera.csv")
     if os.path.exists(cam_path):
         cam = pd.read_csv(cam_path)
@@ -419,7 +433,7 @@ def analyse(a, people: People, path: dict, fps: float, video: str) -> None:
     if os.path.exists(ball_path):
         ball = pd.read_csv(ball_path)
     else:
-        ball = find_ball_near(a.source, people, path, a.device)
+        ball = find_ball_near(a.source, people, path, a.device, progress)
         ball.to_csv(ball_path, index=False, float_format="%.2f")
 
     boxes = {f: people.box[r] for f, r in path.items()}
@@ -433,7 +447,7 @@ def analyse(a, people: People, path: dict, fps: float, video: str) -> None:
     out = sideline.report(os.path.join(a.dir, "report.png"), a.name, track, run_table,
                           moments, fps, people.frames / fps)
     print(out)
-    if moments:
+    if moments and video:
         spans = [(max(0, s / fps - 2.5), e / fps + 3.0) for s, e in moments]
         pick_t = "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in spans)
         reel = os.path.join(a.dir, "reel.mp4")
