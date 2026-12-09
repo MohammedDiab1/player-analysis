@@ -39,4 +39,4 @@ def test_leaves_a_track_that_turns_into_someone_else():
 def test_click_outside_everyone_marks_nobody():
     p = people([person(0, 1, 100.0, RED)])
     assert p.at(0, 1500, 100) is None
-    assert np.isclose(follow.colour_gap(RED, RED), 0)
+    assert np.isclose(follow.colour_gap(p.feat[0], p.feat[0]), 0)
