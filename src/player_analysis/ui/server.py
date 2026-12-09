@@ -530,6 +530,14 @@ def add_pitch_point(pid: str, body: PitchPoint):
         goals[body.replace] = new
         write(d / "pitch.json", [p for p in pts if p["kind"] != "goal"] + goals)
         return {"ok": True}
+    here = sideline.ground_point(body.x, body.y, body.frame, geo["yaw"], geo["hor"], geo["ratio"],
+                                 geo["height_m"], geo["width"])
+    for q in pts:
+        if q["kind"] == body.kind:
+            there = sideline.ground_point(q["x"], q["y"], q["frame"], geo["yaw"], geo["hor"],
+                                          geo["ratio"], geo["height_m"], geo["width"])
+            if there is not None and float(((here - there) ** 2).sum()) ** 0.5 < 8:
+                return {"ok": False, "close": True}
     if sum(p["kind"] == body.kind for p in pts) >= (4 if body.kind == "corner" else 2):
         return {"ok": False, "full": True}
     write(d / "pitch.json", pts + [new])

@@ -88,6 +88,8 @@
   #tiles .stat.tag { border-left-color:var(--blue); }
   details.how { margin-top:12px; color:var(--muted); font-size:12.5px; }
   details.how summary { cursor:pointer; color:#c9d3e0; }
+  #modebar { position:absolute; left:12px; right:12px; top:12px; line-height:1.4; background:rgba(70,225,255,.95); color:#06222b; font-weight:600; border-radius:10px; padding:8px 12px; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  #modebar button { background:#06222b; color:#fff; border:none; }
   .hidden { display:none !important; }
 </style>
 </head>
@@ -105,7 +107,7 @@
 <main>
   <div id="empty">Choose a video on the left, or add one.</div>
   <div id="work" class="hidden">
-    <div id="stage"><video id="v" playsinline muted></video><canvas id="c"></canvas></div>
+    <div id="stage"><video id="v" playsinline muted></video><canvas id="c"></canvas><div id="modebar" class="hidden"><span id="modetext"></span><button id="modecancel">Stop marking the pitch</button></div></div>
     <div id="strip" title="Gold: where the player is followed. White: your marks."></div>
     <div id="controls">
       <button id="play">Play</button>
@@ -253,6 +255,7 @@ async function loadPitch() {
   $('pitchinfo').innerHTML = G.size
     ? `Pitch set from your ${G.from}: about <b>${G.size[0]} × ${G.size[1]} m</b>. ${nc}/4 corners, ${ng}/2 goals marked.`
     : `Not set: the board shows an estimated pitch. ${nc}/4 corners, ${ng}/2 goals marked.`;
+  $('modebar').classList.toggle('hidden', !pitchMode); $('modetext').textContent = {corner: 'Marking the pitch corners: clicks on the video now set corners, not the player.', goal: 'Marking the goals: clicks on the video now set goals, not the player.', attack: 'Click the goal his team attacks (middle of the goal line, on the grass).', own: 'Click the goal his team defends (middle of the goal line, on the grass).'}[pitchMode] || '';
   $('pcorner').classList.toggle('primary', pitchMode === 'corner'); $('pgoal').classList.toggle('primary', pitchMode === 'goal'); $('pattack').classList.toggle('primary', pitchMode === 'attack'); $('pown').classList.toggle('primary', pitchMode === 'own');
   draw();
 }
@@ -366,7 +369,7 @@ c.onclick = async e => {
   }
   if (pitchMode) {
     const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: pitchMode});
-    if (!res.ok) { $('hint').textContent = res.full ? `All ${pitchMode}s are already marked. Use Undo or Clear to change them.` : 'That point is not on the ground. Click where the corner touches the grass.'; return; }
+    if (!res.ok) { $('hint').textContent = res.close ? `That is the same spot as a ${pitchMode} you already marked. Each ${pitchMode} is a different place on the pitch.` : res.full ? `All ${pitchMode}s are already marked. Use Undo or Clear to change them.` : 'That point is not on the ground. Click where the corner touches the grass.'; return; }
     await refresh();
     const n = P.pitch_points.filter(p => p.kind === pitchMode).length, need = pitchMode === 'corner' ? 4 : 2;
     $('hint').textContent = n < need ? `${pitchMode} ${n} of ${need} marked. Find the next one and click it.` : `All ${need} ${pitchMode}s marked. Check the blue lines against the real pitch.`;
@@ -385,6 +388,8 @@ $('pattack').onclick = () => { setMode('attack'); if (pitchMode) $('hint').inner
 $('pown').onclick = () => { setMode('own'); if (pitchMode) $('hint').innerHTML = '<span class="warn">Find the goal his team defends in the video, pause, and click the middle of its goal line on the grass.</span>'; };
 $('pcorner').onclick = () => setMode('corner'); $('pgoal').onclick = () => setMode('goal');
 $('pswap').onclick = async () => { await api(`/api/projects/${P.id}/pitch/swap`, 'POST'); await refresh(); if (P.board) $('analyse').click(); };
+$('modecancel').onclick = e => { e.stopPropagation(); pitchMode = null; loadPitch(); };
+document.addEventListener('keydown', e => { if (e.code === 'Escape' && pitchMode) { pitchMode = null; loadPitch(); } });
 $('pundo').onclick = async () => { await api(`/api/projects/${P.id}/pitch`, 'DELETE'); refresh(); };
 $('pclear').onclick = async () => { await api(`/api/projects/${P.id}/pitch?all=true`, 'DELETE'); refresh(); };
 const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45, format: parseInt($('pformat').value), position: $('pposition').value});

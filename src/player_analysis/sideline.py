@@ -107,6 +107,8 @@ def fit_pitch(corners: list, goals: list, players: int = 7) -> dict | None:
     shape = FORMATS.get(players, FORMATS[7])
     c = np.array(corners, float)
     g = np.array(goals, float)
+    if len(c) >= 4 and min(np.linalg.norm(c[i] - c[j]) for i in range(4) for j in range(i)) < 8:
+        c = c[:0]       # corners marked on top of each other: not a pitch
     if len(c) >= 4:
         c = c[:4]
         mid = c.mean(axis=0)
