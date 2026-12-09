@@ -170,6 +170,8 @@
       <button id="pcorner">Mark corners</button>
       <button id="pgoal">Mark goals</button>
       <button id="pswap">Swap ends</button>
+      <button id="pattack">Change the goal they attack</button>
+      <button id="pown">Change his team's goal</button>
       <button id="pundo">Undo</button>
       <button id="pclear">Clear</button>
     </div>
@@ -251,7 +253,7 @@ async function loadPitch() {
   $('pitchinfo').innerHTML = G.size
     ? `Pitch set from your ${G.from}: about <b>${G.size[0]} × ${G.size[1]} m</b>. ${nc}/4 corners, ${ng}/2 goals marked.`
     : `Not set: the board shows an estimated pitch. ${nc}/4 corners, ${ng}/2 goals marked.`;
-  $('pcorner').classList.toggle('primary', pitchMode === 'corner'); $('pgoal').classList.toggle('primary', pitchMode === 'goal');
+  $('pcorner').classList.toggle('primary', pitchMode === 'corner'); $('pgoal').classList.toggle('primary', pitchMode === 'goal'); $('pattack').classList.toggle('primary', pitchMode === 'attack'); $('pown').classList.toggle('primary', pitchMode === 'own');
   draw();
 }
 function project(w, f) {        // ground point in metres -> picture, for the current frame
@@ -356,6 +358,12 @@ c.onclick = async e => {
   if (!v.paused) { v.pause(); return; }
   const r = c.getBoundingClientRect();
   const x = (e.clientX - r.left) * c.width / r.width, y = (e.clientY - r.top) * c.height / r.height;
+  if (pitchMode === 'attack' || pitchMode === 'own') {
+    const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: 'goal', replace: pitchMode === 'attack' ? 1 : 0});
+    if (!res.ok) { $('hint').textContent = 'That did not work: click on the grass in the middle of the goal line (both goals must already be marked).'; return; }
+    pitchMode = null; await refresh(); $('hint').textContent = 'Goal changed. The board is being redrawn.'; if (P.board) $('analyse').click();
+    return;
+  }
   if (pitchMode) {
     const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: pitchMode});
     if (!res.ok) { $('hint').textContent = res.full ? `All ${pitchMode}s are already marked. Use Undo or Clear to change them.` : 'That point is not on the ground. Click where the corner touches the grass.'; return; }
@@ -373,6 +381,8 @@ c.onclick = async e => {
 $('undo').onclick = async () => { await api(`/api/projects/${P.id}/marks`, 'DELETE'); refresh(); };
 $('reset').onclick = async () => { await api(`/api/projects/${P.id}/marks?all=true`, 'DELETE'); refresh(); };
 const setMode = m => { pitchMode = pitchMode === m ? null : m; if (pitchMode) { v.pause(); $('hint').textContent = `Marking ${m}s: pause where one is in view and click it on the ground.`; } loadPitch(); };
+$('pattack').onclick = () => { setMode('attack'); if (pitchMode) $('hint').innerHTML = '<span class="warn">Find the goal his team attacks in the video, pause, and click the middle of its goal line on the grass.</span>'; };
+$('pown').onclick = () => { setMode('own'); if (pitchMode) $('hint').innerHTML = '<span class="warn">Find the goal his team defends in the video, pause, and click the middle of its goal line on the grass.</span>'; };
 $('pcorner').onclick = () => setMode('corner'); $('pgoal').onclick = () => setMode('goal');
 $('pswap').onclick = async () => { await api(`/api/projects/${P.id}/pitch/swap`, 'POST'); await refresh(); if (P.board) $('analyse').click(); };
 $('pundo').onclick = async () => { await api(`/api/projects/${P.id}/pitch`, 'DELETE'); refresh(); };

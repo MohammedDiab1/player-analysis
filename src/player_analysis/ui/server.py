@@ -511,6 +511,7 @@ class PitchPoint(BaseModel):
     x: float
     y: float
     kind: str
+    replace: int | None = None     # for a goal: 0 his team's goal, 1 the goal they attack
 
 
 @app.post("/api/projects/{pid}/pitch")
@@ -523,9 +524,15 @@ def add_pitch_point(pid: str, body: PitchPoint):
                              geo["height_m"], geo["width"]) is None:
         return {"ok": False}
     pts = read(d / "pitch.json", [])
+    new = {k: v for k, v in body.model_dump().items() if k != "replace"}
+    goals = [p for p in pts if p["kind"] == "goal"]
+    if body.kind == "goal" and body.replace in (0, 1) and len(goals) == 2:
+        goals[body.replace] = new
+        write(d / "pitch.json", [p for p in pts if p["kind"] != "goal"] + goals)
+        return {"ok": True}
     if sum(p["kind"] == body.kind for p in pts) >= (4 if body.kind == "corner" else 2):
         return {"ok": False, "full": True}
-    write(d / "pitch.json", pts + [body.model_dump()])
+    write(d / "pitch.json", pts + [new])
     return {"ok": True}
 
 
