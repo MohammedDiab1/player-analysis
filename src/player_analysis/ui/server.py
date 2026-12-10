@@ -208,14 +208,15 @@ def geometry(pid: str) -> dict:
 
 def marked_pitch(pid: str, geo: dict):
     pts = read(folder(pid) / "pitch.json", [])
-    world = {"corner": [], "goal": []}
+    world = {"corner": [], "goal": [], **{k: [] for k in sideline.LINES}}
     for p in pts:
         w = sideline.ground_point(p["x"], p["y"], p["frame"], geo["yaw"], geo["hor"],
                                   geo["ratio"], geo["height_m"], geo["width"])
         if w is not None:
             world[p["kind"]].append(w)
-    players = int(read(folder(pid) / "project.json", {}).get("format", 7))
-    return sideline.fit_pitch(world["corner"], world["goal"], players), world
+    meta = read(folder(pid) / "project.json", {})
+    return sideline.fit_pitch(world["corner"], world["goal"], int(meta.get("format", 7)),
+                              world, meta.get("pitch_width_m") or None), world
 
 
 # ------------------------------------------------------------------ jobs
@@ -388,7 +389,7 @@ def analyse(pid: str, say) -> None:
 
     known = max(1, int(track["speed"].notna().sum()))
     meta["analysed_marks"] = marks_key(marks) + marks_key(read(d / "pitch.json", [])) \
-        + str(meta.get("format", 7))
+        + str(meta.get("format", 7)) + str(meta.get("pitch_width_m") or "")
     meta["movement"] = {
         "followed_s": round(len(track) / fps),
         "distance_m": round(float(track["step"].sum())),
@@ -517,9 +518,10 @@ def project(pid: str):
         "board": read(d / "board.json", None),
         "stale": bool(marks) and "analysed_marks" in meta
         and meta["analysed_marks"] != marks_key(marks) + marks_key(read(d / "pitch.json", []))
-        + str(meta.get("format", 7)),
+        + str(meta.get("format", 7)) + str(meta.get("pitch_width_m") or ""),
         "format": int(meta.get("format", 7)), "position": meta.get("position", ""),
-        "age": meta.get("age", ""), "assessment": assessment_of(pid),
+        "age": meta.get("age", ""), "pitch_width_m": meta.get("pitch_width_m") or None,
+        "assessment": assessment_of(pid),
         "assessor": coach.backend(),
         "pitch_points": read(d / "pitch.json", []),
         "outcomes": OUTCOMES, "decisions": DECISIONS, "results": RESULTS, "job": _jobs.get(pid),
@@ -582,7 +584,7 @@ class PitchPoint(BaseModel):
 @app.post("/api/projects/{pid}/pitch")
 def add_pitch_point(pid: str, body: PitchPoint):
     d = folder(pid)
-    if body.kind not in ("corner", "goal"):
+    if body.kind not in ("corner", "goal", *sideline.LINES):
         raise HTTPException(400, "unknown kind")
     geo = geometry(pid)
     if sideline.ground_point(body.x, body.y, body.frame, geo["yaw"], geo["hor"], geo["ratio"],
@@ -597,11 +599,12 @@ def add_pitch_point(pid: str, body: PitchPoint):
         return {"ok": True}
     here = sideline.ground_point(body.x, body.y, body.frame, geo["yaw"], geo["hor"], geo["ratio"],
                                  geo["height_m"], geo["width"])
+    line = body.kind in sideline.LINES
     for q in pts:
         if q["kind"] == body.kind:
             there = sideline.ground_point(q["x"], q["y"], q["frame"], geo["yaw"], geo["hor"],
                                           geo["ratio"], geo["height_m"], geo["width"])
-            if there is not None and float(((here - there) ** 2).sum()) ** 0.5 < 8:
+            if there is not None and float(((here - there) ** 2).sum()) ** 0.5 < (4 if line else 8):
                 return {"ok": False, "close": True}
     if sum(p["kind"] == body.kind for p in pts) >= (4 if body.kind == "corner" else 2):
         return {"ok": False, "full": True}
@@ -650,7 +653,8 @@ def pitch_overlay(pid: str):
             "hor": [round(float(v), 1) for v in geo["hor"]],
             "points": [[round(float(t), 2) for t in w] for k in world for w in world[k]],
             "lines": lines, "size": [round(pitch["length"], 1), round(pitch["width"], 1)]
-            if pitch else None, "from": pitch["from"] if pitch else None}
+            if pitch else None, "from": pitch["from"] if pitch else None,
+            "width_from": pitch.get("width_from") if pitch else None}
 
 
 class Settings(BaseModel):
@@ -660,6 +664,7 @@ class Settings(BaseModel):
     format: int | None = None
     position: str | None = None
     age: str | None = None
+    pitch_width_m: float | None = None
 
 
 @app.get("/api/projects/{pid}/assessment/figures")

@@ -217,6 +217,8 @@
     <h2>Pitch</h2>
     <div class="note" id="pitchinfo"></div>
     <div class="row">
+      <button id="plines">Mark the pitch lines</button>
+      <button id="pfar">Mark the far side line</button>
       <button id="pcorner">Mark corners</button>
       <button id="pgoal">Mark goals</button>
       <button id="pswap">Swap ends</button>
@@ -225,6 +227,8 @@
       <button id="pundo">Undo</button>
       <button id="pclear">Clear</button>
     </div>
+    <div class="row" style="margin-top:8px"><label class="note" style="margin:0">Width of the pitch in metres, if the far side has no line (empty = standard shape):</label><input type="number" id="pwidth" min="8" max="80" step="1" style="width:80px"></div>
+    <div class="note"><b>Most exact: mark the pitch lines.</b> Press "Mark the pitch lines" and click two points, well apart, on each of three lines: the goal line his team defends, the goal line they attack, and the touchline nearest the camera. The two points on a line can be at different moments of the video. If the far touchline is painted, mark it too; if not, type the width.</div>
     <div class="note"><b>Quickest: mark the two goals.</b> Press "Mark goals", pause where a goal is in view and click the middle of its goal line on the grass: <b>first the goal his team defends, then the goal they attack</b> (they can be at different moments). The board is drawn as the camera sees the pitch, with an arrow for the direction his team attacks; if the arrow points the wrong way, press "Swap ends". Marking the four corners as well makes the width exact. The pitch is drawn in blue over the video so you can check it lines up.</div>
     <h2>Analysis</h2>
     <button class="primary" id="analyse">Run analysis</button>
@@ -302,9 +306,10 @@ async function loadPitch() {
   G = await api(`/api/projects/${P.id}/pitch`);
   const pts = P.pitch_points, nc = pts.filter(p => p.kind === 'corner').length, ng = pts.filter(p => p.kind === 'goal').length;
   $('pitchinfo').innerHTML = G.size
-    ? `Pitch set from your ${G.from}: about <b>${G.size[0]} × ${G.size[1]} m</b>. ${nc}/4 corners, ${ng}/2 goals marked.`
+    ? `Pitch set from your ${G.from}: about <b>${G.size[0]} × ${G.size[1]} m</b>${G.from === 'lines' ? ` (width from ${G.width_from === 'far line' ? 'the far line' : G.width_from === 'typed' ? 'the number you typed' : 'the standard shape; type the real width below if you know it'})` : ''}. ${pts.filter(p => p.kind.endsWith('_line')).length / 2} lines, ${nc}/4 corners, ${ng}/2 goals marked.`
     : `Not set: the board shows an estimated pitch. ${nc}/4 corners, ${ng}/2 goals marked.`;
   $('modebar').classList.toggle('hidden', !pitchMode); $('modetext').textContent = {corner: 'Marking the pitch corners: clicks on the video now set corners, not the player.', goal: 'Marking the goals: clicks on the video now set goals, not the player.', attack: 'Click the goal his team attacks (middle of the goal line, on the grass).', own: 'Click the goal his team defends (middle of the goal line, on the grass).'}[pitchMode] || '';
+  $('plines').classList.toggle('primary', !!LINE_TEXT[pitchMode] && pitchMode !== 'far_line'); $('pfar').classList.toggle('primary', pitchMode === 'far_line'); if (LINE_TEXT[pitchMode]) $('modetext').textContent = `${LINE_TEXT[pitchMode]} Click two points on it, well apart (${pts.filter(p => p.kind === pitchMode).length} of 2 done).`; if (document.activeElement !== $('pwidth')) $('pwidth').value = P.pitch_width_m || '';
   $('pcorner').classList.toggle('primary', pitchMode === 'corner'); $('pgoal').classList.toggle('primary', pitchMode === 'goal'); $('pattack').classList.toggle('primary', pitchMode === 'attack'); $('pown').classList.toggle('primary', pitchMode === 'own');
   draw();
 }
@@ -416,6 +421,16 @@ c.onclick = async e => {
     pitchMode = null; await refresh(); $('hint').textContent = 'Goal changed. The board is being redrawn.'; if (P.board) $('analyse').click();
     return;
   }
+  if (LINE_TEXT[pitchMode]) {
+    const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: pitchMode});
+    if (!res.ok) { $('hint').textContent = res.close ? 'Too close to the first point: click the same line at least 4 m further along (another moment of the video is fine).' : res.full ? 'That line already has two points. Use Undo or Clear to change it.' : 'That point is not on the ground. Click the line where it lies on the grass.'; return; }
+    await refresh();
+    const left = k => P.pitch_points.filter(p => p.kind === k).length < 2;
+    if (!left(pitchMode)) { pitchMode = pitchMode === 'far_line' ? null : LINE_ORDER.find(left) || null; loadPitch();
+      $('hint').textContent = pitchMode ? 'Line marked. Now the next one: see the blue bar over the video.' : 'Lines marked. Check the blue outline against the real pitch.';
+      if (!pitchMode && P.board) $('analyse').click(); }
+    return;
+  }
   if (pitchMode) {
     const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: pitchMode});
     if (!res.ok) { $('hint').textContent = res.close ? `That is the same spot as a ${pitchMode} you already marked. Each ${pitchMode} is a different place on the pitch.` : res.full ? `All ${pitchMode}s are already marked. Use Undo or Clear to change them.` : 'That point is not on the ground. Click where the corner touches the grass.'; return; }
@@ -432,6 +447,11 @@ c.onclick = async e => {
 };
 $('undo').onclick = async () => { await api(`/api/projects/${P.id}/marks`, 'DELETE'); refresh(); };
 $('reset').onclick = async () => { await api(`/api/projects/${P.id}/marks?all=true`, 'DELETE'); refresh(); };
+const LINE_ORDER = ['own_line', 'attack_line', 'near_line'];
+const LINE_TEXT = {own_line: 'Marking the goal line his team DEFENDS.', attack_line: 'Marking the goal line they ATTACK.', near_line: 'Marking the touchline nearest the camera.', far_line: 'Marking the far touchline.'};
+$('plines').onclick = () => { const next = LINE_ORDER.find(k => P.pitch_points.filter(p => p.kind === k).length < 2); if (LINE_TEXT[pitchMode] || !next) { pitchMode = null; if (!next) $('hint').textContent = 'All three lines are marked. Use Undo or Clear to change them.'; } else { pitchMode = next; v.pause(); } loadPitch(); };
+$('pfar').onclick = () => { pitchMode = pitchMode === 'far_line' ? null : 'far_line'; if (pitchMode) v.pause(); loadPitch(); };
+$('pwidth').onchange = async e => { await api(`/api/projects/${P.id}/settings`, 'POST', {pitch_width_m: +e.target.value || 0}); await refresh(); if (P.board) $('analyse').click(); };
 const setMode = m => { pitchMode = pitchMode === m ? null : m; if (pitchMode) { v.pause(); $('hint').textContent = `Marking ${m}s: pause where one is in view and click it on the ground.`; } loadPitch(); };
 $('pattack').onclick = () => { setMode('attack'); if (pitchMode) $('hint').innerHTML = '<span class="warn">Find the goal his team attacks in the video, pause, and click the middle of its goal line on the grass.</span>'; };
 $('pown').onclick = () => { setMode('own'); if (pitchMode) $('hint').innerHTML = '<span class="warn">Find the goal his team defends in the video, pause, and click the middle of its goal line on the grass.</span>'; };

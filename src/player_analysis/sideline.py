@@ -100,11 +100,64 @@ FORMATS = {5: (37.0, 27.0, 6.0, 14.0, 3.66, 3.0), 7: (55.0, 37.0, 9.1, 16.5, 3.6
            9: (73.0, 46.0, 11.9, 29.3, 4.88, 6.4), 11: (100.0, 64.0, 16.5, 40.3, 7.32, 9.15)}
 
 
-def fit_pitch(corners: list, goals: list, players: int = 7) -> dict | None:
-    """Rectangle for the pitch from marked corners (4) or goals (2). Goals are
+LINES = ("own_line", "attack_line", "near_line", "far_line")
+
+
+def fit_lines(lines: dict, players: int = 7, width_m: float | None = None) -> dict | None:
+    """Rectangle for the pitch from two points on each of: the goal line his team
+    defends, the goal line they attack and the near touchline (the far touchline
+    too, if it is painted). Without a far line the width is `width_m`, or the
+    standard shape for the format."""
+    try:
+        own, att, near = (np.array(lines[k], float)[:2] for k in LINES[:3])
+    except KeyError:
+        return None
+    if min(len(own), len(att), len(near)) < 2:
+        return None
+
+    def unit(v):
+        return v / max(1e-9, float(np.linalg.norm(v)))
+
+    along = unit(near[1] - near[0])
+    total = along.copy()
+    for goal_line in (own, att):        # goal lines run across: turn them a quarter
+        d = unit(goal_line[1] - goal_line[0])
+        p = np.array([-d[1], d[0]])
+        total += p if p @ along >= 0 else -p
+    along = unit(total)
+    a, b = float((own @ along).mean()), float((att @ along).mean())
+    if b < a:
+        along, a, b = -along, -a, -b
+    length = b - a
+    if length < 5:
+        return None
+    across = np.array([-along[1], along[0]])
+    v_near = float((near @ across).mean())
+    far = np.array(lines.get("far_line", []), float)[:2]
+    if len(far) == 2:
+        v_far = float((far @ across).mean())
+        wide, side = abs(v_far - v_near), (1.0 if v_far >= v_near else -1.0)
+    else:
+        shape = FORMATS.get(players, FORMATS[7])
+        wide = float(width_m) if width_m else length * shape[1] / shape[0]
+        side = 1.0 if float((np.vstack([own, att]) @ across).mean()) >= v_near else -1.0
+    if wide < 5:
+        return None
+    centre = along * (a + b) / 2 + across * (v_near + side * wide / 2)
+    return {"centre": centre, "axis": along, "length": float(length), "width": float(wide),
+            "from": "lines", "directed": True,
+            "width_from": "far line" if len(far) == 2 else "typed" if width_m else "format"}
+
+
+def fit_pitch(corners: list, goals: list, players: int = 7, lines: dict | None = None,
+              width_m: float | None = None) -> dict | None:
+    """Rectangle for the pitch from marked lines, corners (4) or goals (2). Goals are
     given as (own goal, goal attacked), which also sets the attacking direction.
     With goals only, the width follows the standard shape for the format."""
     shape = FORMATS.get(players, FORMATS[7])
+    got = fit_lines(lines, players, width_m) if lines else None
+    if got:
+        return got
     c = np.array(corners, float)
     g = np.array(goals, float)
     if len(c) >= 4 and min(np.linalg.norm(c[i] - c[j]) for i in range(4) for j in range(i)) < 8:

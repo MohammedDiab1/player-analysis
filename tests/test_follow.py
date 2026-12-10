@@ -109,3 +109,20 @@ def test_assessment_layout_is_made_safe():
     assert got["plan"][0]["minutes"] == "15" and got["plan"][0]["drill"] == ""
     with pytest.raises(RuntimeError):
         coach.tidy({"headline": ""})
+
+
+def test_pitch_from_lines():
+    import numpy as np
+
+    from player_analysis.sideline import fit_lines
+    turn = np.array([[np.cos(0.4), -np.sin(0.4)], [np.sin(0.4), np.cos(0.4)]])
+
+    def place(*pts):     # a 30 x 20 m pitch, turned and moved; camera side is y = 0
+        return [turn @ np.array(p, float) + [5, 12] for p in pts]
+    lines = {"own_line": place((0, 3), (0, 15)), "attack_line": place((30, 16), (30, 2)),
+             "near_line": place((4, 0), (25, 0))}
+    got = fit_lines(lines, 7, 20)
+    assert abs(got["length"] - 30) < 1e-6 and abs(got["width"] - 20) < 1e-6
+    assert np.allclose(got["centre"], place((15, 10))[0]) and np.allclose(got["axis"], turn[:, 0])
+    assert abs(fit_lines({**lines, "far_line": place((3, 24), (20, 24))})["width"] - 24) < 1e-6
+    assert fit_lines({"own_line": lines["own_line"]}) is None
