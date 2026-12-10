@@ -101,7 +101,8 @@ def test_assessment_layout_is_made_safe():
     from player_analysis import coach
 
     got = coach.tidy({"headline": "Busy and quick.", "physical": 3, "attributes": "fast",
-                      "moments_to_review": [{"time": "1:26"}, "x"], "training_priorities": ["a", 2]})
+                      "moments_to_review": [{"time": "1:26"}, "x"],
+                      "training_priorities": ["a", 2]})
     assert got["physical"] == "" and got["attributes"] == []
     assert got["moments_to_review"] == [{"time": "1:26", "why": ""}]
     assert got["training_priorities"] == ["a", "2"]
