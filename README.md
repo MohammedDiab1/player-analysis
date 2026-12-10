@@ -143,7 +143,7 @@ By default it uses a local model served by [Ollama](https://ollama.com) on the s
 nothing leaves the machine:
 
 ```bash
-ollama pull gemma3:4b         # once (larger: gemma3:12b, gemma3:27b)
+ollama pull gemma4:31b        # once, about 19 GB (smaller: gemma4:12b, gemma3:4b)
 player-analysis ui
 ```
 

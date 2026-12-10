@@ -63,12 +63,24 @@ tags means "not recorded", not "none".
 rate talent or potential.
 
 Use only the figures given; do not invent or recompute numbers. If an age group is given, read \
-speed and distance against that age; if it is not, do not guess one. Keep each text field to two \
-to four sentences. For the moments to review, use the list "moments_where_a_choice_was_available" \
-and give the reason for each. "attributes" is a short table of qualities (for example sprint \
-speed, work rate, involvement, positional discipline, decision-making), each with a verdict of a \
-few words; where the figures cannot show a quality, the verdict is "not enough information". Do \
-not state a weakness or a strength that the figures do not show."""
+speed and distance against that age; if it is not, do not guess one.
+
+Be useful, not just careful. A coach wants your reading of the figures: say what they suggest, \
+and where a figure can be read two ways (for example a winger who spends most of the time in the \
+centre: getting involved, or leaving his position), give both readings and what to watch for in \
+the video to tell them apart. Give concrete suggestions for training and for positions worth \
+trying, each tied to a figure. State uncertainty once, where it matters, not in every sentence.
+
+Layout: "headline" is one or two sentences giving your overall impression of this player in this \
+clip. Each of "physical", "positioning", "movement" (runs and movement off the ball) and \
+"on_the_ball" is two to four sentences. For "moments_to_review", use the list \
+"moments_where_a_choice_was_available" and say for each what to look for. "attributes" is a short \
+table of six to ten qualities (for example sprint speed, mobility, work rate, involvement, \
+positional discipline, attacking movement, defensive contribution, decision-making, technique), \
+each with a verdict of a few words such as "promising", "encouraging", "needs review" or, where \
+the figures cannot show it, "not enough information". "positions_to_try" gives one to three \
+positions with the reason. "training_priorities" gives four to six, most important first. \
+"limits" says in two sentences what this assessment cannot tell."""
 
 SCHEMA = {
     "type": "object",
@@ -96,6 +108,14 @@ SCHEMA = {
         "limits": {"type": "string", "description": "What this assessment cannot tell."},
     },
 }
+
+
+SHAPE = json.dumps({
+    "headline": "...", "physical": "...", "positioning": "...", "movement": "...",
+    "on_the_ball": "...", "moments_to_review": [{"time": "m:ss", "why": "..."}],
+    "attributes": [{"attribute": "...", "verdict": "..."}],
+    "positions_to_try": [{"position": "...", "why": "..."}],
+    "training_priorities": ["..."], "limits": "..."}, indent=1)
 
 
 def mmss(seconds: float) -> str:
@@ -228,12 +248,16 @@ def tidy(text: dict) -> dict:
 
 def assess_local(figures: dict, model: str) -> dict:
     """Ask a model served by Ollama on this computer."""
+    # Asked for in words, not with a schema: forcing a schema made the model pad with endless
+    # blank lines. The reply is checked and tidied afterwards.
     body = {
-        "model": model, "stream": False, "format": SCHEMA,
-        "options": {"temperature": 0.2, "num_ctx": 8192},
+        "model": model, "stream": False, "think": False,
+        "options": {"temperature": 0.3, "num_ctx": 8192, "num_predict": 3000},
         "messages": [{"role": "system", "content": SYSTEM},
                      {"role": "user", "content":
-                      "Figures for this player's clip:\n\n" + json.dumps(figures, indent=1)}],
+                      "Figures for this player's clip:\n\n" + json.dumps(figures, indent=1)
+                      + "\n\nReply with one JSON object and nothing else, in exactly this shape:\n"
+                      + SHAPE}],
     }
     request = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(body).encode(),
                                      {"Content-Type": "application/json"})
@@ -250,7 +274,9 @@ def assess_local(figures: dict, model: str) -> dict:
         raise RuntimeError("The local model is not running. Install Ollama, start it, and run "
                            f"`ollama pull {model}` once.") from e
     try:
-        return {"text": json.loads(got["message"]["content"]), "model": got.get("model", model)}
+        reply = got["message"]["content"]
+        return {"text": json.loads(reply[reply.index("{"):reply.rindex("}") + 1]),
+                "model": got.get("model", model)}
     except (KeyError, ValueError) as e:
         raise RuntimeError("The local model's answer could not be read; try again.") from e
 
