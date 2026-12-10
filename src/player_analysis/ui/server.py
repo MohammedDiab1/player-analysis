@@ -13,6 +13,7 @@ import re
 import subprocess
 import threading
 import traceback
+import urllib.parse
 from pathlib import Path
 
 import pandas as pd
@@ -420,6 +421,28 @@ def projects():
     return out
 
 
+VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
+
+
+@app.post("/api/choose")
+def choose_file():
+    """Open the Mac's own file window and return the chosen video's path."""
+    script = ('tell application "System Events" to activate\n'
+              'tell application "System Events" to set f to choose file with prompt '
+              '"Choose a match video" of type {"public.movie"}\n'
+              'return POSIX path of f')
+    try:
+        got = subprocess.run(["osascript", "-e", script], capture_output=True, text=True,
+                             timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise HTTPException(501, "Could not open the file window; paste the path instead.") from e
+    if got.returncode != 0:
+        if "-128" in got.stderr:        # the person pressed Cancel
+            return {"path": None}
+        raise HTTPException(501, "Could not open the file window; paste the path instead.")
+    return {"path": got.stdout.strip()}
+
+
 class NewProject(BaseModel):
     path: str
     title: str | None = None
@@ -427,9 +450,23 @@ class NewProject(BaseModel):
 
 @app.post("/api/projects")
 def add_project(body: NewProject):
-    src = Path(os.path.expanduser(body.path.strip().strip("'\"")))
+    text = body.path.strip().strip("'\"")
+    if not text:
+        raise HTTPException(400, 'Choose a video first: press "Choose a video…" or paste '
+                                 'its path.')
+    if text.startswith("file://"):
+        text = urllib.parse.unquote(text[7:])
+    src = Path(os.path.expanduser(text))
+    if not src.is_file():       # a path dragged into a terminal has its spaces escaped
+        src = Path(os.path.expanduser(text.replace("\\ ", " ").replace("\\", "")))
     if not src.is_file():
-        raise HTTPException(400, f"no file at {src}")
+        raise HTTPException(400, f"No file found at {text}")
+    if src.suffix.lower() not in VIDEO_TYPES:
+        raise HTTPException(400, f"{src.name} does not look like a video "
+                                 f"({', '.join(sorted(VIDEO_TYPES))}).")
+    for other in OUT.iterdir():
+        if read(other / "project.json", {}).get("source") == str(src):
+            return {"id": other.name, "already": True}
     pid = base = re.sub(r"[^A-Za-z0-9_-]+", "_", src.stem).strip("_").lower() or "video"
     n = 2
     while (OUT / pid).exists():

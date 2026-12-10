@@ -124,7 +124,9 @@
   <h1>Videos</h1>
   <div id="videos"></div>
   <h2>Add a video</h2>
-  <input type="text" id="newpath" placeholder="Path, e.g. ~/Downloads/clip.mov">
+  <button id="choose" class="primary" style="width:100%">Choose a video…</button>
+  <div class="note" style="margin:10px 0 6px">or paste its path:</div>
+  <input type="text" id="newpath" placeholder="~/Downloads/clip.mov">
   <div class="row" style="margin-top:8px"><button id="add">Add</button></div>
   <div class="note">Paste the file's path. In Finder: right-click the file, hold Option, choose "Copy as Pathname".</div>
   <div class="note" id="adderr"></div>
@@ -500,10 +502,19 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
   for (const t of ['player', 'moments']) $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab);
 });
-$('add').onclick = async () => {
-  $('adderr').textContent = '';
-  try { const r = await api('/api/projects', 'POST', {path: $('newpath').value}); $('newpath').value = ''; await loadVideos(); open(r.id); }
-  catch (err) { $('adderr').textContent = err.message; }
+async function addVideo(path) {
+  const e = $('adderr'); e.className = 'note'; e.textContent = 'Adding…';
+  try {
+    const r = await api('/api/projects', 'POST', {path}); $('newpath').value = ''; await loadVideos(); await open(r.id);
+    e.textContent = r.already ? 'That video was already here; opened it.' : 'Added. It is being prepared (finding the people in it), which takes a few minutes; progress shows under its name.';
+  } catch (err) { e.className = 'note warn'; e.textContent = err.message; }
+}
+$('add').onclick = () => addVideo($('newpath').value);
+$('newpath').onkeydown = ev => { if (ev.key === 'Enter') addVideo($('newpath').value); };
+$('choose').onclick = async () => {
+  const e = $('adderr'); e.className = 'note'; e.textContent = 'A file window has opened (it may be behind this one).';
+  try { const r = await api('/api/choose', 'POST'); if (r.path) addVideo(r.path); else e.textContent = ''; }
+  catch (err) { e.className = 'note warn'; e.textContent = err.message; }
 };
 
 // ------------------------------------------------------------------ analysis board
@@ -707,6 +718,11 @@ function renderBoard() {
   BV = {X, Y, k, W, H, dpr, still, fps: (P.times.length - 1) / P.times[P.times.length - 1]};
 }
 const esc = t => String(t).replace(/[&<>]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch]));
+function assessmentMissing() {
+  const how = P.assessor.where === 'local' ? `It is written on this computer by the local model ${esc(P.assessor.model)}; nothing leaves the machine.`
+    : "It sends the figures in this report (no video, no pictures, no name) to Anthropic's Claude.";
+  return `<h2>Assessment</h2><p class="sub">Not written yet. Press "Write the assessment" at the top. ${how}</p>`;
+}
 function assessmentHtml() {
   const A = P.assessment; if (!A) return '';
   const t = A.text, sec = (h, body) => body ? `<h3>${h}</h3><p>${esc(body)}</p>` : '';
@@ -760,7 +776,7 @@ async function buildReport() {
     <div class="nums">${[[mv.distance_m + ' m', 'distance covered'], [mv.fastest_kmh + ' km/h', 'top speed'], [B.runs.length, 'runs'], [Math.round((mv.pace[2].share + mv.pace[3].share) * 100) + '%', 'of the time running or sprinting']].map(t => num(t)).join('')}</div>
     <h2>With the ball · from the coach's tags (${tagged} of ${s.moments} moments tagged)</h2>
     <div class="nums">${[[`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'passes that reached a teammate'], [acc, 'pass accuracy'], [`${s.good_decisions} / ${s.good_decisions + s.better_options}`, 'good decisions'], [`${s.goals} · ${s.assists} · ${s.dangerous_attacks}`, 'goals · assists · dangerous attacks']].map(t => num(t, 'tag')).join('')}</div>
-    ${assessmentHtml() || '<h2>Assessment</h2><p class="sub">Not written yet. Press "Write the assessment" at the top. ${P.assessor.where === 'local' ? `It is written on this computer by the local model ${esc(P.assessor.model)}; nothing leaves the machine.` : `It sends the figures in this report (no video, no pictures, no name) to Anthropic\'s Claude.`}</p>'}
+    ${assessmentHtml() || assessmentMissing()}
     <h2>On the pitch</h2>
     ${boards.map(b => `<figure><div class="fh">${b.head}</div><img src="${b.img}"><div class="fk">${b.key}</div></figure>`).join('')}
     <h2>Moments on the ball</h2>
