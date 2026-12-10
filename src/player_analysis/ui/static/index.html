@@ -206,6 +206,7 @@
       <select id="pformat" style="flex:1"><option value="5">5-a-side</option><option value="7">7-a-side</option><option value="9">9-a-side</option><option value="11">11-a-side</option></select>
       <input type="text" id="pposition" placeholder="Position, e.g. left winger" style="flex:1.4">
     </div>
+    <div class="row" style="margin-top:8px"><label class="note" style="margin:0;flex:1">Camera zoom used when filming</label><select id="pzoom"><option value="0.5">0.5× (wide)</option><option value="1">1× (normal)</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option><option value="5">5×</option></select></div>
     <div class="row" style="margin-top:8px"><input type="text" id="page" placeholder="Age group, e.g. U10 (used in the written assessment)"></div>
     <h2>Marking</h2>
     <div class="note" id="markinfo"></div>
@@ -286,7 +287,7 @@ async function open(id) {
   if (!P.ready) { $('empty').textContent = 'This video is still being prepared. It appears here when ready.'; watchJob(); return; }
   if (v.dataset.id !== id) { v.src = `/api/projects/${id}/file/proxy.mp4`; v.dataset.id = id; }
   c.width = P.width; c.height = P.height;
-  $('pname').value = P.player; $('pheight').value = P.height_m; $('pformat').value = P.format; $('pposition').value = P.position; $('page').value = P.age;
+  $('pname').value = P.player; $('pheight').value = P.height_m; $('pformat').value = P.format; $('pposition').value = P.position; $('page').value = P.age; $('pzoom').value = String(P.zoom);
   await loadPath(); await loadPitch();
   renderSide();
   if (P.job && P.job.state === 'running') watchJob();
@@ -441,7 +442,8 @@ $('modecancel').onclick = e => { e.stopPropagation(); pitchMode = null; loadPitc
 document.addEventListener('keydown', e => { if (e.code === 'Escape' && pitchMode) { pitchMode = null; loadPitch(); } });
 $('pundo').onclick = async () => { await api(`/api/projects/${P.id}/pitch`, 'DELETE'); refresh(); };
 $('pclear').onclick = async () => { await api(`/api/projects/${P.id}/pitch?all=true`, 'DELETE'); refresh(); };
-const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45, format: parseInt($('pformat').value), position: $('pposition').value, age: $('page').value});
+const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45, format: parseInt($('pformat').value), position: $('pposition').value, age: $('page').value, zoom: parseFloat($('pzoom').value) || 1});
+$('pzoom').onchange = async () => { await saveSettings(); await refresh(); if (P.board) $('analyse').click(); };
 $('pname').onchange = saveSettings; $('pheight').onchange = saveSettings; $('pname').oninput = draw;
 $('page').onchange = async () => { await saveSettings(); refresh(); };
 $('pposition').onchange = async () => { await saveSettings(); refresh(); };

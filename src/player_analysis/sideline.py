@@ -12,7 +12,7 @@ import pandas as pd
 
 from .render import GOLD, GOOD, MUTED, PANEL, PASS_C, TURN_C, WHITE, Texts
 
-FOCAL_PX_AT_1920 = 1480.0   # typical phone main camera filming video
+FOCAL_PX_AT_1920 = 1480.0   # typical phone main camera filming video at 1x zoom
 RUN_SPEED = 2.5             # m/s: faster than this, sustained, is a run
 RUN_MIN_S = 0.8
 BANDS = [("standing / walking", 0.0, 1.5), ("jogging", 1.5, 3.0),
@@ -40,10 +40,10 @@ def camera_motion(source: str, total: int) -> pd.DataFrame:
 
 
 def ground_track(boxes: dict, cam: pd.DataFrame, width: int, fps: float,
-                 height_m: float) -> pd.DataFrame:
+                 height_m: float, zoom: float = 1.0) -> pd.DataFrame:
     """Estimated position on the ground, in metres from where the camera stands
     (x to the right, y away from the camera, as the camera faced at the start)."""
-    focal = FOCAL_PX_AT_1920 * width / 1920
+    focal = FOCAL_PX_AT_1920 * zoom * width / 1920
     yaw = -(cam["dx"].cumsum() / focal).to_numpy()
     frames = np.array(sorted(f for f in boxes if f < len(yaw)))
     b = np.array([boxes[f] for f in frames])
@@ -83,9 +83,9 @@ def horizon(people: pd.DataFrame, frame_height: int, total: int) -> tuple[float,
     return ratio, row.to_numpy()
 
 
-def ground_point(x, y, frame, yaw, hor, ratio, height_m, width) -> np.ndarray | None:
+def ground_point(x, y, frame, yaw, hor, ratio, height_m, width, zoom=1.0) -> np.ndarray | None:
     """A point on the ground in the picture -> metres (same frame as ground_track)."""
-    focal = FOCAL_PX_AT_1920 * width / 1920
+    focal = FOCAL_PX_AT_1920 * zoom * width / 1920
     below = y - hor[frame]
     if below < 8:
         return None  # at or above the horizon: not the ground
@@ -315,10 +315,10 @@ def pink_bib(top: np.ndarray) -> np.ndarray:
 
 
 def scene(people: pd.DataFrame, yaw: np.ndarray, width: int, frame_height: int,
-          height_m: float) -> tuple[np.ndarray, np.ndarray]:
+          height_m: float, zoom: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
     """Everyone's estimated ground position and side: 1 opponent (pink bib),
     0 own team, -1 not counted (cut off by the picture or watching from the line)."""
-    focal = FOCAL_PX_AT_1920 * width / 1920
+    focal = FOCAL_PX_AT_1920 * zoom * width / 1920
     tall = (people["y1"] - people["y0"]).groupby(people["track_id"]).transform(
         lambda v: v.rolling(9, center=True, min_periods=1).median()).to_numpy()
     mid = ((people["x0"] + people["x1"]) / 2).to_numpy()

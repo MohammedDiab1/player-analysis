@@ -95,7 +95,7 @@ def options_at(pid: str, frame: int) -> dict:
     key = (id(people), meta.get("height_m", 1.45))
     if pid not in _scenes or _scenes[pid][0] != key:
         _scenes[pid] = (key, sideline.scene(people.df, geo["yaw"], meta["width"], meta["height"],
-                                            geo["height_m"]))
+                                            geo["height_m"], geo["zoom"]))
     xy, side = _scenes[pid][1]
     rows = list(people.rows_at.get(frame, []))
     mine = path_of(pid).get(frame)
@@ -196,14 +196,15 @@ def geometry(pid: str) -> dict:
         sideline.camera_motion(meta["source"], people.frames).to_csv(
             d / "camera.csv", index=False, float_format="%.2f")
     cam = pd.read_csv(d / "camera.csv")
-    focal = sideline.FOCAL_PX_AT_1920 * meta["width"] / 1920
+    zoom = float(meta.get("zoom") or 1.0)
+    focal = sideline.FOCAL_PX_AT_1920 * zoom * meta["width"] / 1920
     yaw = -(cam["dx"].cumsum() / focal).to_numpy()
     stamp = (d / "people.csv").stat().st_mtime
     if pid not in _geometry or _geometry[pid][0] != stamp:
         _geometry[pid] = (stamp, sideline.horizon(people.df, meta["height"], len(yaw)))
     ratio, hor = _geometry[pid][1]
     return {"focal": focal, "yaw": yaw, "hor": np.asarray(hor), "ratio": ratio,
-            "height_m": meta.get("height_m", 1.45), "width": meta["width"]}
+            "height_m": meta.get("height_m", 1.45), "width": meta["width"], "zoom": zoom}
 
 
 def marked_pitch(pid: str, geo: dict):
@@ -211,7 +212,7 @@ def marked_pitch(pid: str, geo: dict):
     world = {"corner": [], "goal": []}
     for p in pts:
         w = sideline.ground_point(p["x"], p["y"], p["frame"], geo["yaw"], geo["hor"],
-                                  geo["ratio"], geo["height_m"], geo["width"])
+                                  geo["ratio"], geo["height_m"], geo["width"], geo["zoom"])
         if w is not None:
             world[p["kind"]].append(w)
     players = int(read(folder(pid) / "project.json", {}).get("format", 7))
@@ -274,6 +275,7 @@ def analyse(pid: str, say) -> None:
     marks = read(d / "marks.json", [])
     fps, width = meta["fps"], meta["width"]
     height_m = meta.get("height_m", 1.45)
+    zoom = float(meta.get("zoom") or 1.0)
     people = people_of(pid)
     path = follow.follow(people, marks, fps)
 
@@ -294,9 +296,9 @@ def analyse(pid: str, say) -> None:
 
     say("working out movement", 0.95)
     track = sideline.ground_track({f: people.box[r] for f, r in path.items()}, cam, width,
-                                  fps, height_m)
+                                  fps, height_m, zoom)
     # everyone near the player, to judge which way the pitch runs and how big it is
-    focal = sideline.FOCAL_PX_AT_1920 * width / 1920
+    focal = sideline.FOCAL_PX_AT_1920 * zoom * width / 1920
     yaw = -(cam["dx"].cumsum() / focal).to_numpy()
     df = people.df
     ok = (df["y1"] < meta["height"] - 6) & (df["frame"] < len(yaw)) & (df.index % 5 == 0)
@@ -388,7 +390,7 @@ def analyse(pid: str, say) -> None:
 
     known = max(1, int(track["speed"].notna().sum()))
     meta["analysed_marks"] = marks_key(marks) + marks_key(read(d / "pitch.json", [])) \
-        + str(meta.get("format", 7))
+        + str(meta.get("format", 7)) + str(meta.get("zoom") or "")
     meta["movement"] = {
         "followed_s": round(len(track) / fps),
         "distance_m": round(float(track["step"].sum())),
@@ -517,9 +519,10 @@ def project(pid: str):
         "board": read(d / "board.json", None),
         "stale": bool(marks) and "analysed_marks" in meta
         and meta["analysed_marks"] != marks_key(marks) + marks_key(read(d / "pitch.json", []))
-        + str(meta.get("format", 7)),
+        + str(meta.get("format", 7)) + str(meta.get("zoom") or ""),
         "format": int(meta.get("format", 7)), "position": meta.get("position", ""),
-        "age": meta.get("age", ""), "assessment": assessment_of(pid),
+        "age": meta.get("age", ""), "zoom": float(meta.get("zoom") or 1.0),
+        "assessment": assessment_of(pid),
         "assessor": coach.backend(),
         "pitch_points": read(d / "pitch.json", []),
         "outcomes": OUTCOMES, "decisions": DECISIONS, "results": RESULTS, "job": _jobs.get(pid),
@@ -586,7 +589,7 @@ def add_pitch_point(pid: str, body: PitchPoint):
         raise HTTPException(400, "unknown kind")
     geo = geometry(pid)
     if sideline.ground_point(body.x, body.y, body.frame, geo["yaw"], geo["hor"], geo["ratio"],
-                             geo["height_m"], geo["width"]) is None:
+                             geo["height_m"], geo["width"], geo["zoom"]) is None:
         return {"ok": False}
     pts = read(d / "pitch.json", [])
     new = {k: v for k, v in body.model_dump().items() if k != "replace"}
@@ -596,11 +599,11 @@ def add_pitch_point(pid: str, body: PitchPoint):
         write(d / "pitch.json", [p for p in pts if p["kind"] != "goal"] + goals)
         return {"ok": True}
     here = sideline.ground_point(body.x, body.y, body.frame, geo["yaw"], geo["hor"], geo["ratio"],
-                                 geo["height_m"], geo["width"])
+                                 geo["height_m"], geo["width"], geo["zoom"])
     for q in pts:
         if q["kind"] == body.kind:
             there = sideline.ground_point(q["x"], q["y"], q["frame"], geo["yaw"], geo["hor"],
-                                          geo["ratio"], geo["height_m"], geo["width"])
+                                          geo["ratio"], geo["height_m"], geo["width"], geo["zoom"])
             if there is not None and float(((here - there) ** 2).sum()) ** 0.5 < 8:
                 return {"ok": False, "close": True}
     if sum(p["kind"] == body.kind for p in pts) >= (4 if body.kind == "corner" else 2):
@@ -660,6 +663,7 @@ class Settings(BaseModel):
     format: int | None = None
     position: str | None = None
     age: str | None = None
+    zoom: float | None = None
 
 
 @app.get("/api/projects/{pid}/assessment/figures")
@@ -687,6 +691,7 @@ def settings(pid: str, body: Settings):
     for key, value in body.model_dump(exclude_none=True).items():
         meta[key] = value
     write(d / "project.json", meta)
+    _scenes.pop(pid, None)      # positions depend on the zoom and the player's height
     return {"ok": True}
 
 
