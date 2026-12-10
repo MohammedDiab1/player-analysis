@@ -133,6 +133,18 @@ Detection models, pitch mapping and the team classifier come from
 [roboflow/sports](https://github.com/roboflow/sports). Validation uses the
 [Metrica Sports sample data](https://github.com/metrica-sports/sample-data).
 
+## Written assessment (optional)
+
+In the app's player report, "Write the assessment" sends the figures in the report to Claude
+(Anthropic's API) and adds a written assessment: what the clip shows, moments worth watching
+again, and what to work on. Only numbers are sent: no video, no pictures, no name. It needs
+Anthropic credentials in the terminal that starts the app:
+
+```bash
+export ANTHROPIC_API_KEY=...   # or: ant auth login
+player-analysis ui
+```
+
 ## Licence
 
 All rights reserved. The code is public to read, but **any use requires the

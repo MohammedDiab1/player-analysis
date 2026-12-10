@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from .. import follow, paths, sideline
+from .. import coach, follow, paths, sideline
 
 OUT = Path(os.environ.get("PLAYER_ANALYSIS_OUT", paths.REPO / "out"))
 STATIC = Path(__file__).parent / "static"
@@ -152,6 +152,31 @@ def moment_options(pid: str, frame: int, fps: float) -> dict | None:
     return {"free": best["free"], "teammates": best["teammates"], "opponents": best["opponents"],
             "forward": best["forward"],
             "pressure_m": round(float(np.median(near)), 1) if near else None}
+
+
+def figures(pid: str) -> dict:
+    """The figures an assessment is written from."""
+    d = folder(pid)
+    meta = read(d / "project.json", {})
+    board = read(d / "board.json", None)
+    if not board or "movement" not in meta:
+        raise HTTPException(400, "run the analysis first")
+    moments = read(d / "moments.json", [])
+    for m in moments:
+        m["options"] = moment_options(pid, m["frame"], meta["fps"])
+    return coach.facts(meta, board, moments)
+
+
+def assessment_of(pid: str):
+    """The saved assessment, marked stale when its figures have changed since."""
+    got = read(folder(pid) / "assessment.json", None)
+    if not got:
+        return None
+    try:
+        now = figures(pid)
+    except HTTPException:
+        now = None
+    return {"text": got["text"], "model": got.get("model"), "stale": now != got.get("figures")}
 
 
 def marks_key(marks: list) -> str:
@@ -456,6 +481,7 @@ def project(pid: str):
         and meta["analysed_marks"] != marks_key(marks) + marks_key(read(d / "pitch.json", []))
         + str(meta.get("format", 7)),
         "format": int(meta.get("format", 7)), "position": meta.get("position", ""),
+        "age": meta.get("age", ""), "assessment": assessment_of(pid),
         "pitch_points": read(d / "pitch.json", []),
         "outcomes": OUTCOMES, "decisions": DECISIONS, "results": RESULTS, "job": _jobs.get(pid),
     }
@@ -594,6 +620,25 @@ class Settings(BaseModel):
     title: str | None = None
     format: int | None = None
     position: str | None = None
+    age: str | None = None
+
+
+@app.get("/api/projects/{pid}/assessment/figures")
+def assessment_figures(pid: str):
+    """Exactly what would be sent to Claude."""
+    return figures(pid)
+
+
+@app.post("/api/projects/{pid}/assessment")
+def write_assessment(pid: str):
+    sent = figures(pid)
+    try:
+        got = coach.assess(sent)
+    except RuntimeError as e:
+        raise HTTPException(502, str(e)) from e
+    got["figures"] = sent
+    write(folder(pid) / "assessment.json", got)
+    return {"ok": True}
 
 
 @app.post("/api/projects/{pid}/settings")

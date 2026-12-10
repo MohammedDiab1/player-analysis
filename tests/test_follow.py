@@ -63,3 +63,33 @@ def test_pink_bib_rule():
 
     tops = np.array([[212, 146, 120], [166, 180, 154], [245, 118, 164], [170, 144, 80]])
     assert sideline.pink_bib(tops).tolist() == [True, False, False, False]
+
+
+def test_assessment_figures_do_the_arithmetic():
+    from player_analysis import coach
+
+    meta = {"fps": 30.0, "format": 7, "position": "left winger", "player": "Sam",
+            "movement": {"followed_s": 120, "distance_m": 200, "fastest_kmh": 20,
+                         "pace": [{"label": "standing / walking", "share": 0.7},
+                                  {"label": "jogging", "share": 0.2},
+                                  {"label": "running", "share": 0.07},
+                                  {"label": "sprinting", "share": 0.03}], "runs": {}}}
+    board = {"attack": -1, "directed": True, "pitch_from": "goals",
+             "zones": {"lanes": [0.2, 0.7, 0.1], "thirds": [0.3, 0.4, 0.3]},
+             "runs": [{"from": [0, 0], "to": [-10, 1], "length_m": 10.0},     # with the attack
+                      {"from": [0, 0], "to": [6, 0], "length_m": 6.0},        # back
+                      {"from": [0, 0], "to": [1, 8], "length_m": 8.0}]}       # across
+    moments = [{"frame": 300, "outcome": "good pass", "decision": None, "result": None,
+                "options": {"pressure_m": 4.0, "teammates": 5, "free": 2}},
+               {"frame": 900, "outcome": "not a touch", "options": None},
+               {"frame": 1800, "outcome": None, "options": None}]
+    f = coach.facts(meta, board, moments)
+    assert f["movement"]["distance_per_minute_m"] == 100.0
+    assert f["movement"]["seconds_running_or_sprinting"] == 12
+    assert f["movement"]["run_directions"] == {"forward": 1, "back toward own goal": 1,
+                                               "across the pitch": 1}
+    assert f["movement"]["run_distance_m"] == 24 and f["movement"]["longest_run_m"] == 10
+    assert [m["time"] for m in f["moments_on_the_ball"]] == ["0:10", "1:00"]
+    assert f["on_the_ball_summary"]["good_passes"] == 1
+    assert f["on_the_ball_summary"]["moments_tagged_by_coach"] == 1
+    assert "Sam" not in str(f)          # the name is never sent

@@ -28,6 +28,7 @@ video = [
     "gdown",
     "fastapi",
     "uvicorn",
+    "anthropic",
 ]
 dev = ["pytest", "ruff"]
 

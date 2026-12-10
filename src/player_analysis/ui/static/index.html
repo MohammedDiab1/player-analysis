@@ -110,6 +110,10 @@
   #sheetbody .tg { display:inline-block; padding:2px 9px; border-radius:12px; font-size:12px; font-weight:600; margin:0 5px 5px 0; background:#eef1f5; }
   #sheetbody .tg.good { background:#d6f5dd; color:#126b2a; } #sheetbody .tg.bad { background:#fde0e0; color:#a11a1a; } #sheetbody .tg.res { background:#fff1c2; color:#6b5200; } #sheetbody .tg.none { color:#8a94a6; font-weight:400; }
   #sheetbody .fine { color:#5b6880; font-size:12px; margin-top:22px; }
+  #sheetbody .assess { border:1px solid #dde3ea; border-left:4px solid #7c5cff; border-radius:8px; padding:14px 18px; }
+  #sheetbody .assess h3 { font-size:13.5px; margin:14px 0 4px; } #sheetbody .assess p { margin:0 0 6px; } #sheetbody .assess .lead { font-size:16px; font-weight:600; }
+  #sheetbody .assess table { border-collapse:collapse; width:100%; margin:4px 0 8px; } #sheetbody .assess td { border-bottom:1px solid #e6ebf1; padding:5px 8px 5px 0; vertical-align:top; } #sheetbody .assess td:first-child { font-weight:600; white-space:nowrap; width:1%; padding-right:16px; }
+  #sheetbody .assess ol { margin:4px 0 8px; padding-left:20px; } #sheetbody .assess .by { color:#5b6880; font-size:12px; margin-top:10px; }
   @media print { body { display:block; height:auto; overflow:visible; background:#fff; } body > *:not(#sheet) { display:none !important; } #sheet { position:static; background:#fff; overflow:visible; } #sheetbar { display:none; } #sheetbody { margin:0; padding:0; max-width:none; }
     * { -webkit-print-color-adjust:exact; print-color-adjust:exact; } }
   .hidden { display:none !important; }
@@ -182,6 +186,7 @@
       <select id="pformat" style="flex:1"><option value="5">5-a-side</option><option value="7">7-a-side</option><option value="9">9-a-side</option><option value="11">11-a-side</option></select>
       <input type="text" id="pposition" placeholder="Position, e.g. left winger" style="flex:1.4">
     </div>
+    <div class="row" style="margin-top:8px"><input type="text" id="page" placeholder="Age group, e.g. U10 (used in the written assessment)"></div>
     <h2>Marking</h2>
     <div class="note" id="markinfo"></div>
     <div class="row">
@@ -219,7 +224,7 @@
 
 </section>
 
-<div id="sheet" class="hidden"><div id="sheetbar"><b style="flex:1">Player report</b><button class="primary" id="sheetprint">Print or save as PDF</button><button id="sheetclose">Close</button></div><div id="sheetbody"></div></div>
+<div id="sheet" class="hidden"><div id="sheetbar"><b style="flex:1">Player report</b><span id="assessnote" style="color:#9fb0c6;font-size:12.5px"></span><button id="assessbtn">Write the assessment</button><button class="primary" id="sheetprint">Print or save as PDF</button><button id="sheetclose">Close</button></div><div id="sheetbody"></div></div>
 <script>
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), ctx = c.getContext('2d');
@@ -261,7 +266,7 @@ async function open(id) {
   if (!P.ready) { $('empty').textContent = 'This video is still being prepared. It appears here when ready.'; watchJob(); return; }
   if (v.dataset.id !== id) { v.src = `/api/projects/${id}/file/proxy.mp4`; v.dataset.id = id; }
   c.width = P.width; c.height = P.height;
-  $('pname').value = P.player; $('pheight').value = P.height_m; $('pformat').value = P.format; $('pposition').value = P.position;
+  $('pname').value = P.player; $('pheight').value = P.height_m; $('pformat').value = P.format; $('pposition').value = P.position; $('page').value = P.age;
   await loadPath(); await loadPitch();
   renderSide();
   if (P.job && P.job.state === 'running') watchJob();
@@ -416,8 +421,9 @@ $('modecancel').onclick = e => { e.stopPropagation(); pitchMode = null; loadPitc
 document.addEventListener('keydown', e => { if (e.code === 'Escape' && pitchMode) { pitchMode = null; loadPitch(); } });
 $('pundo').onclick = async () => { await api(`/api/projects/${P.id}/pitch`, 'DELETE'); refresh(); };
 $('pclear').onclick = async () => { await api(`/api/projects/${P.id}/pitch?all=true`, 'DELETE'); refresh(); };
-const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45, format: parseInt($('pformat').value), position: $('pposition').value});
+const saveSettings = () => api(`/api/projects/${P.id}/settings`, 'POST', {player: $('pname').value || 'PLAYER', height_m: parseFloat($('pheight').value) || 1.45, format: parseInt($('pformat').value), position: $('pposition').value, age: $('page').value});
 $('pname').onchange = saveSettings; $('pheight').onchange = saveSettings; $('pname').oninput = draw;
+$('page').onchange = async () => { await saveSettings(); refresh(); };
 $('pposition').onchange = async () => { await saveSettings(); refresh(); };
 $('pformat').onchange = async () => { await saveSettings(); await refresh(); if (P.board) $('analyse').click(); };
 
@@ -700,9 +706,31 @@ function renderBoard() {
   const still = document.createElement('canvas'); still.width = bc.width; still.height = bc.height; still.getContext('2d').drawImage(bc, 0, 0);
   BV = {X, Y, k, W, H, dpr, still, fps: (P.times.length - 1) / P.times[P.times.length - 1]};
 }
+const esc = t => String(t).replace(/[&<>]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch]));
+function assessmentHtml() {
+  const A = P.assessment; if (!A) return '';
+  const t = A.text, sec = (h, body) => body ? `<h3>${h}</h3><p>${esc(body)}</p>` : '';
+  const rows = (list, a, b) => list.length ? `<table>${list.map(r => `<tr><td>${esc(r[a])}</td><td>${esc(r[b])}</td></tr>`).join('')}</table>` : '';
+  return `<h2>Assessment · written automatically from the figures in this report</h2><div class="assess">
+    ${A.stale ? '<p class="warn" style="color:#a06a00">The figures or tags have changed since this was written. Press "Write the assessment" to update it.</p>' : ''}
+    <p class="lead">${esc(t.headline)}</p>
+    ${sec('Physical', t.physical)}${sec('Positioning', t.positioning)}${sec('Movement off the ball', t.movement)}${sec('On the ball', t.on_the_ball)}
+    ${t.moments_to_review.length ? '<h3>Moments worth watching again</h3>' + rows(t.moments_to_review, 'time', 'why') : ''}
+    ${t.attributes.length ? '<h3>At a glance</h3>' + rows(t.attributes, 'attribute', 'verdict') : ''}
+    ${t.positions_to_try.length ? '<h3>Positions to try</h3>' + rows(t.positions_to_try, 'position', 'why') : ''}
+    ${t.training_priorities.length ? `<h3>What to work on in training</h3><ol>${t.training_priorities.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+    ${sec('What this cannot tell', t.limits)}
+    <p class="by">Written by an AI model (Claude) from the numbers in this report only. It has not watched the video. Treat it as a starting point for the coach's own judgement.</p></div>`;
+}
+$('assessbtn').onclick = async () => {
+  const b = $('assessbtn'), n = $('assessnote'); b.disabled = true; n.textContent = 'Writing… this takes up to a minute.';
+  try { await api(`/api/projects/${P.id}/assessment`, 'POST'); n.textContent = ''; await refresh(); await buildReport(); }
+  catch (err) { n.innerHTML = `<span class="warn">${esc(err.message)}</span>`; }
+  b.disabled = false;
+};
 async function buildReport() {
   const B = P.board, mv = P.movement, s = P.summary, body = $('sheetbody');
-  $('sheet').classList.remove('hidden'); body.innerHTML = '<p>Building the report: collecting the boards and a picture of each moment…</p>';
+  $('assessbtn').textContent = P.assessment ? 'Rewrite the assessment' : 'Write the assessment'; $('sheet').classList.remove('hidden'); body.innerHTML = '<p>Building the report: collecting the boards and a picture of each moment…</p>';
   const keep = view, t0 = v.currentTime; v.pause();
   const boards = [];
   for (const vw of ['where', 'runs', 'ball']) { view = vw; renderBoard(); boards.push({img: bc.toDataURL('image/png'), head: $('headline').innerHTML, key: $('legend').innerHTML.replace(/<span>[^<]*<i[^>]*><\/i>the player right now[^<]*<\/span>/, '')}); }
@@ -732,6 +760,7 @@ async function buildReport() {
     <div class="nums">${[[mv.distance_m + ' m', 'distance covered'], [mv.fastest_kmh + ' km/h', 'top speed'], [B.runs.length, 'runs'], [Math.round((mv.pace[2].share + mv.pace[3].share) * 100) + '%', 'of the time running or sprinting']].map(t => num(t)).join('')}</div>
     <h2>With the ball · from the coach's tags (${tagged} of ${s.moments} moments tagged)</h2>
     <div class="nums">${[[`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'passes that reached a teammate'], [acc, 'pass accuracy'], [`${s.good_decisions} / ${s.good_decisions + s.better_options}`, 'good decisions'], [`${s.goals} · ${s.assists} · ${s.dangerous_attacks}`, 'goals · assists · dangerous attacks']].map(t => num(t, 'tag')).join('')}</div>
+    ${assessmentHtml() || '<h2>Assessment</h2><p class="sub">Not written yet. Press "Write the assessment" at the top: it sends the figures in this report (no video, no pictures, no name) to Anthropic\'s Claude and adds its assessment here.</p>'}
     <h2>On the pitch</h2>
     ${boards.map(b => `<figure><div class="fh">${b.head}</div><img src="${b.img}"><div class="fk">${b.key}</div></figure>`).join('')}
     <h2>Moments on the ball</h2>
