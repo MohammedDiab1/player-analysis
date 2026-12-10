@@ -143,7 +143,7 @@ By default it uses a local model served by [Ollama](https://ollama.com) on the s
 nothing leaves the machine:
 
 ```bash
-ollama pull gemma3:12b        # once
+ollama pull gemma3:4b         # once (larger: gemma3:12b, gemma3:27b)
 player-analysis ui
 ```
 

@@ -28,7 +28,18 @@ def backend() -> dict:
     """Which model writes the assessment."""
     if os.environ.get("PLAYER_ANALYSIS_ASSESSOR", "local").lower() == "claude":
         return {"where": "claude", "model": MODEL}
-    return {"where": "local", "model": os.environ.get("PLAYER_ANALYSIS_LOCAL_MODEL", "gemma3:12b")}
+    return {"where": "local",
+            "model": os.environ.get("PLAYER_ANALYSIS_LOCAL_MODEL") or local_model()}
+
+
+def local_model() -> str:
+    """The largest Gemma model already downloaded, or the small default."""
+    try:
+        with urllib.request.urlopen(OLLAMA + "/api/tags", timeout=2) as reply:
+            have = [m for m in json.load(reply)["models"] if m["name"].startswith("gemma")]
+    except (OSError, ValueError, KeyError):
+        have = []
+    return max(have, key=lambda m: m.get("size", 0))["name"] if have else "gemma3:4b"
 
 SYSTEM = """You write short player assessments for a grassroots football coach, from figures \
 that a video-analysis tool measured on one clip of one player.
@@ -53,8 +64,11 @@ rate talent or potential.
 
 Use only the figures given; do not invent or recompute numbers. If an age group is given, read \
 speed and distance against that age; if it is not, do not guess one. Keep each text field to two \
-to four sentences. The moments to review should be the ones where the figures suggest a real \
-choice was available (several free teammates, or pressure with a free teammate), with the reason."""
+to four sentences. For the moments to review, use the list "moments_where_a_choice_was_available" \
+and give the reason for each. "attributes" is a short table of qualities (for example sprint \
+speed, work rate, involvement, positional discipline, decision-making), each with a verdict of a \
+few words; where the figures cannot show a quality, the verdict is "not enough information". Do \
+not state a weakness or a strength that the figures do not show."""
 
 SCHEMA = {
     "type": "object",
@@ -129,20 +143,24 @@ def facts(meta: dict, board: dict, moments: list) -> dict:
         "movement": {
             "distance_m": mv["distance_m"],
             "distance_per_minute_m": round(mv["distance_m"] / seconds * 60, 1),
-            "top_speed_kmh": mv["fastest_kmh"],
-            "share_of_time": {k: round(v, 3) for k, v in pace.items()},
+            "top_speed_kmh_fastest_moment_not_average": mv["fastest_kmh"],
+            "percent_of_time": {k: round(v * 100) for k, v in pace.items()},
             "seconds_running_or_sprinting": round(fast * seconds),
             "runs": len(runs),
-            "seconds_per_run": round(seconds / len(runs), 1) if runs else None,
+            "one_run_every_seconds": round(seconds / len(runs), 1) if runs else None,
             "run_distance_m": round(run_m),
-            "run_share_of_distance": round(run_m / max(1, mv["distance_m"]), 2),
+            "percent_of_distance_covered_in_runs": round(100 * run_m / max(1, mv["distance_m"])),
             "longest_run_m": round(max((r["length_m"] for r in runs), default=0)),
             "run_directions": kinds if directed else "unknown (direction of attack not set)",
         },
         "position": {
             "pitch_marked_from": pitch_from,
-            "share_of_time_left_centre_right": zones["lanes"] if zones else None,
-            "share_of_time_defending_middle_attacking_third": zones["thirds"] if zones else None,
+            "percent_of_time_across_the_pitch": dict(zip(
+                ("left_channel", "centre_channel", "right_channel"),
+                (round(v * 100) for v in zones["lanes"]))) if zones else None,
+            "percent_of_time_along_the_pitch": dict(zip(
+                ("defending_third", "middle_third", "attacking_third"),
+                (round(v * 100) for v in zones["thirds"]))) if zones else None,
         },
         "moments_on_the_ball": [{
             "time": mmss(m["frame"] / fps),
@@ -151,10 +169,19 @@ def facts(meta: dict, board: dict, moments: list) -> dict:
             "teammates_free": m["options"]["free"] if m.get("options") else None,
             "coach_tag": {k: m[k] for k in ("outcome", "decision", "result") if m.get(k)} or None,
         } for m in touches],
+        "moments_where_a_choice_was_available": [
+            {"time": mmss(m["frame"] / fps),
+             "why": (f"{m['options']['free']} of {m['options']['teammates']} teammates looked free"
+                     + (f", opponent {m['options']['pressure_m']} m away"
+                        if m["options"]["pressure_m"] is not None else ""))}
+            for m in touches if m.get("options") and (
+                m["options"]["free"] >= 3 or (m["options"]["free"] >= 1
+                                               and (m["options"]["pressure_m"] or 99) < 3.5))],
         "on_the_ball_summary": {
             "moments": len(touches),
-            "seconds_per_moment": round(seconds / len(touches), 1) if touches else None,
-            "average_nearest_opponent_m": round(sum(near) / len(near), 1) if near else None,
+            "one_moment_every_seconds": round(seconds / len(touches), 1) if touches else None,
+            "average_distance_to_nearest_opponent_m": round(sum(near) / len(near), 1)
+            if near else None,
             "moments_tagged_by_coach": len(tagged),
             "good_passes": sum(m.get("outcome") == "good pass" for m in touches),
             "bad_passes": sum(m.get("outcome") == "bad pass" for m in touches),

@@ -89,6 +89,7 @@ def test_assessment_figures_do_the_arithmetic():
     assert f["movement"]["run_directions"] == {"forward": 1, "back toward own goal": 1,
                                                "across the pitch": 1}
     assert f["movement"]["run_distance_m"] == 24 and f["movement"]["longest_run_m"] == 10
+    assert f["position"]["percent_of_time_across_the_pitch"]["centre_channel"] == 70
     assert [m["time"] for m in f["moments_on_the_ball"]] == ["0:10", "1:00"]
     assert f["on_the_ball_summary"]["good_passes"] == 1
     assert f["on_the_ball_summary"]["moments_tagged_by_coach"] == 1
