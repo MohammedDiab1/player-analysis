@@ -112,3 +112,53 @@ def test_assessment_layout_is_made_safe():
     assert got["plan"][0]["minutes"] == "15" and got["plan"][0]["drill"] == ""
     with pytest.raises(RuntimeError):
         coach.tidy({"headline": ""})
+
+
+def test_pitch_from_lines():
+    import numpy as np
+
+    from player_analysis.sideline import fit_lines
+    turn = np.array([[np.cos(0.4), -np.sin(0.4)], [np.sin(0.4), np.cos(0.4)]])
+
+    def place(*pts):     # a 30 x 20 m pitch, turned and moved; camera side is y = 0
+        return [turn @ np.array(p, float) + [5, 12] for p in pts]
+    lines = {"own_line": place((0, 3), (0, 15)), "attack_line": place((30, 16), (30, 2)),
+             "near_line": place((4, 0), (25, 0))}
+    got = fit_lines(lines, 7, 20)
+    assert abs(got["length"] - 30) < 1e-6 and abs(got["width"] - 20) < 1e-6
+    assert np.allclose(got["centre"], place((15, 10))[0]) and np.allclose(got["axis"], turn[:, 0])
+    assert abs(fit_lines({**lines, "far_line": place((3, 24), (20, 24))})["width"] - 24) < 1e-6
+    assert fit_lines({"own_line": lines["own_line"]}) is None
+
+
+def test_camera_ground_and_back():
+    import numpy as np
+
+    from player_analysis import camera
+
+    def turned(pan, tilt):          # camera axes in the world: pan about up, then tilt down
+        cp, sp, ct, st = np.cos(pan), np.sin(pan), np.cos(tilt), np.sin(tilt)
+        tilt_m = np.array([[1, 0, 0], [0, ct, st], [0, -st, ct]])
+        pan_m = np.array([[cp, 0, sp], [0, 1, 0], [-sp, 0, cp]])
+        return pan_m @ tilt_m
+    turn = np.array([turned(0.0, 0.15), turned(-0.5, 0.2)])
+    cam = camera.Camera(2400, np.einsum("ij,njk->nik", turn[0].T, turn),
+                        turn[0].T @ np.array([0.0, -1.0, 0.0]), 3.0, (1920, 1080), [True, True])
+    spots = np.array([[3.0, 30.0], [-8.0, 22.0], [10.0, 45.0]])
+    for f in (0, 1):
+        p = (cam.to_picture(1.5)[f] @ np.column_stack([spots, np.ones(3)]).T).T
+        back = cam.ground(p[:, 0] / p[:, 2], p[:, 1] / p[:, 2], f, 1.5)
+        assert np.allclose(back, spots, atol=1e-6)
+    assert np.isnan(cam.ground(960, 10, 0, 1.5)).all()      # the sky is not the ground
+    # a camera thought to be 10% too high and tilted wrongly is put right by a painted circle
+    ang = np.linspace(0, 2 * np.pi, 10, endpoint=False)
+    ring = np.column_stack([2 + 9.15 * np.cos(ang), 40 + 9.15 * np.sin(ang), np.ones(10)])
+    p = (cam.to_picture(1.5)[0] @ ring.T).T
+    marks = [{"frame": 0, "x": a / c, "y": b / c, "kind": "circle"} for a, b, c in p]
+    t1 = np.cross(cam.up, [0.0, 0.0, 1.0])
+    off = cam.up + 0.012 * np.cross(cam.up, t1 / np.linalg.norm(t1))
+    wrong = camera.Camera(2400, cam.turn, off / np.linalg.norm(off), 3.3, (1920, 1080),
+                          [True, True])
+    assert np.abs(wrong.ground(960, 700, 0, 1.5) - cam.ground(960, 700, 0, 1.5)).max() > 0.7
+    fixed = camera.refine(wrong, marks, 1.5)
+    assert np.abs(fixed.ground(960, 700, 0, 1.5) - cam.ground(960, 700, 0, 1.5)).max() < 0.3

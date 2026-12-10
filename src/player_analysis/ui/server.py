@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from .. import coach, follow, paths, sideline
+from .. import camera, coach, follow, paths, sideline
 
 OUT = Path(os.environ.get("PLAYER_ANALYSIS_OUT", paths.REPO / "out"))
 STATIC = Path(__file__).parent / "static"
@@ -36,6 +36,7 @@ _jobs: dict = {}
 _geometry: dict = {}
 _paths: dict = {}
 _scenes: dict = {}
+_cameras: dict = {}
 _work = threading.Lock()   # one heavy job at a time
 
 
@@ -92,11 +93,7 @@ def options_at(pid: str, frame: int) -> dict:
     if not (d / "camera.csv").exists():
         return {"people": [], "known": False}
     geo = geometry(pid)
-    key = (id(people), meta.get("height_m", 1.45))
-    if pid not in _scenes or _scenes[pid][0] != key:
-        _scenes[pid] = (key, sideline.scene(people.df, geo["yaw"], meta["width"], meta["height"],
-                                            geo["height_m"], geo["zoom"]))
-    xy, side = _scenes[pid][1]
+    xy, side = scene_of(pid, geo)
     rows = list(people.rows_at.get(frame, []))
     mine = path_of(pid).get(frame)
     out = [{"box": [int(v) for v in people.box[r]],
@@ -203,20 +200,66 @@ def geometry(pid: str) -> dict:
     if pid not in _geometry or _geometry[pid][0] != stamp:
         _geometry[pid] = (stamp, sideline.horizon(people.df, meta["height"], len(yaw)))
     ratio, hor = _geometry[pid][1]
-    return {"focal": focal, "yaw": yaw, "hor": np.asarray(hor), "ratio": ratio,
-            "height_m": meta.get("height_m", 1.45), "width": meta["width"], "zoom": zoom}
+    geo = {"focal": focal, "yaw": yaw, "hor": np.asarray(hor), "ratio": ratio,
+           "height_m": meta.get("height_m", 1.45), "width": meta["width"], "zoom": zoom,
+           "camera": None}
+    if (d / "camera.npz").exists():
+        marks = read(d / "pitch.json", [])
+        radius = float(meta.get("circle_radius_m") or 9.15)
+        key = ((d / "camera.npz").stat().st_mtime, marks_key(marks), geo["height_m"], radius)
+        if pid not in _cameras or _cameras[pid][0] != key:
+            _cameras[pid] = (key, camera.refine(camera.Camera.load(d / "camera.npz"), marks,
+                                                geo["height_m"], radius))
+        geo["camera"] = _cameras[pid][1]
+    return geo
+
+
+def spot(geo: dict, x: float, y: float, frame: int):
+    """A point of the picture that lies on the ground -> metres, or None."""
+    if geo["camera"] is not None:
+        got = geo["camera"].ground(x, y, frame, geo["height_m"])[0]
+        return None if got[0] != got[0] else got
+    return sideline.ground_point(x, y, frame, geo["yaw"], geo["hor"], geo["ratio"],
+                                 geo["height_m"], geo["width"], geo["zoom"])
 
 
 def marked_pitch(pid: str, geo: dict):
     pts = read(folder(pid) / "pitch.json", [])
-    world = {"corner": [], "goal": []}
+    world = {"corner": [], "goal": [], "circle": [], **{k: [] for k in sideline.LINES}}
     for p in pts:
-        w = sideline.ground_point(p["x"], p["y"], p["frame"], geo["yaw"], geo["hor"],
-                                  geo["ratio"], geo["height_m"], geo["width"], geo["zoom"])
-        if w is not None:
+        w = spot(geo, p["x"], p["y"], p["frame"])
+        if w is not None and p["kind"] in world:
             world[p["kind"]].append(w)
-    players = int(read(folder(pid) / "project.json", {}).get("format", 7))
-    return sideline.fit_pitch(world["corner"], world["goal"], players), world
+    meta = read(folder(pid) / "project.json", {})
+    players = int(meta.get("format", 7))
+    pitch = sideline.fit_pitch(world["corner"], world["goal"], players, world,
+                               meta.get("pitch_width_m") or None)
+    if pitch and pitch.get("width_from") == "format" and geo["camera"] is not None:
+        # no far line and no width typed: as wide as the opponents (pink bibs) spread
+        import numpy as np
+        xy, side = scene_of(pid, geo)
+        rel = xy[side == 1] - pitch["near_edge"]
+        along = rel @ pitch["axis"]
+        reach = (rel @ pitch["inward"])[np.abs(along) <= pitch["length"] / 2 + 3]
+        if len(reach) > 200:
+            wide = float(np.percentile(reach, 98)) + 1.0
+            if 8 <= wide <= 80:
+                pitch = sideline.fit_pitch(world["corner"], world["goal"], players, world, wide)
+                pitch["width_from"] = "players"
+    return pitch, world
+
+
+def scene_of(pid: str, geo: dict):
+    """Everyone's ground position and side in every frame they were seen."""
+    meta = read(folder(pid) / "project.json", {})
+    people = people_of(pid)
+    key = (id(people), meta.get("height_m", 1.45), id(geo["camera"]))
+    if pid not in _scenes or _scenes[pid][0] != key:
+        _scenes[pid] = (key, sideline.scene_cam(people.df, geo["camera"], geo["height_m"])
+                        if geo["camera"] is not None else
+                        sideline.scene(people.df, geo["yaw"], meta["width"], meta["height"],
+                                       geo["height_m"], geo["zoom"]))
+    return _scenes[pid][1]
 
 
 # ------------------------------------------------------------------ jobs
@@ -294,9 +337,17 @@ def analyse(pid: str, say) -> None:
                                      lambda p: say("looking for the ball around the player", p))
         ball.to_csv(ball_file, index=False, float_format="%.2f")
 
+    if not (d / "camera.npz").exists():      # where the camera points, frame by frame
+        try:
+            camera.solve(str(d / "proxy.mp4"), cam["dx"].to_numpy(), people.df, say).save(
+                d / "camera.npz")
+        except RuntimeError as e:
+            print(f"{pid}: camera not solved ({e}); using rough estimates")
+    solved = geometry(pid)["camera"]
     say("working out movement", 0.95)
-    track = sideline.ground_track({f: people.box[r] for f, r in path.items()}, cam, width,
-                                  fps, height_m, zoom)
+    boxes = {f: people.box[r] for f, r in path.items()}
+    track = sideline.ground_track_cam(boxes, solved, fps, height_m) if solved is not None \
+        else sideline.ground_track(boxes, cam, width, fps, height_m, zoom)
     # everyone near the player, to judge which way the pitch runs and how big it is
     focal = sideline.FOCAL_PX_AT_1920 * zoom * width / 1920
     yaw = -(cam["dx"].cumsum() / focal).to_numpy()
@@ -307,6 +358,9 @@ def analyse(pid: str, say) -> None:
     reach = focal * height_m / np.maximum(8.0, b[:, 3] - b[:, 1]) / np.cos(off)
     ang = yaw[df.loc[ok, "frame"].to_numpy()] + off
     everyone = np.column_stack([reach * np.sin(ang), reach * np.cos(ang)])
+    if solved is not None:
+        everyone = sideline.feet_on_ground(b, df.loc[ok, "frame"].to_numpy(int), solved, height_m)
+        everyone = everyone[~np.isnan(everyone).any(axis=1)]
     centre = track[["x", "y"]].median().to_numpy()
     near = everyone[np.hypot(*(everyone - centre).T) < 28]
     mine = track[["x", "y"]].to_numpy()
@@ -380,7 +434,9 @@ def analyse(pid: str, say) -> None:
     # Shares of time by pitch area are only worth showing when the camera has been
     # calibrated against the painted lines; estimates from the players' sizes are not
     # good enough (the split swings with the assumed zoom).
-    board["position_trusted"] = bool(pitch and pitch["from"] == "calibration")
+    board["position_trusted"] = bool(pitch and solved is not None
+                                     and pitch["from"] in ("lines", "corners"))
+    board["width_from"] = pitch.get("width_from") if pitch else None
     if board["position_trusted"]:
         u = np.clip((pts[:, 0] - lo[0]) / (hi[0] - lo[0]), 0, 0.999)
         w = np.clip((pts[:, 1] - lo[1]) / (hi[1] - lo[1]), 0, 0.999)
@@ -394,7 +450,8 @@ def analyse(pid: str, say) -> None:
 
     known = max(1, int(track["speed"].notna().sum()))
     meta["analysed_marks"] = marks_key(marks) + marks_key(read(d / "pitch.json", [])) \
-        + str(meta.get("format", 7)) + str(meta.get("zoom") or "")
+        + str(meta.get("format", 7)) + str(meta.get("zoom") or "") \
+        + str(meta.get("pitch_width_m") or "")
     meta["movement"] = {
         "followed_s": round(len(track) / fps),
         "distance_m": round(float(track["step"].sum())),
@@ -523,9 +580,12 @@ def project(pid: str):
         "board": read(d / "board.json", None),
         "stale": bool(marks) and "analysed_marks" in meta
         and meta["analysed_marks"] != marks_key(marks) + marks_key(read(d / "pitch.json", []))
-        + str(meta.get("format", 7)) + str(meta.get("zoom") or ""),
+        + str(meta.get("format", 7)) + str(meta.get("zoom") or "")
+        + str(meta.get("pitch_width_m") or ""),
         "format": int(meta.get("format", 7)), "position": meta.get("position", ""),
         "age": meta.get("age", ""), "zoom": float(meta.get("zoom") or 1.0),
+        "pitch_width_m": meta.get("pitch_width_m") or None,
+        "circle_radius_m": float(meta.get("circle_radius_m") or 9.15),
         "assessment": assessment_of(pid),
         "assessor": coach.backend(),
         "pitch_points": read(d / "pitch.json", []),
@@ -589,11 +649,11 @@ class PitchPoint(BaseModel):
 @app.post("/api/projects/{pid}/pitch")
 def add_pitch_point(pid: str, body: PitchPoint):
     d = folder(pid)
-    if body.kind not in ("corner", "goal"):
+    if body.kind not in ("corner", "goal", "circle", *sideline.LINES):
         raise HTTPException(400, "unknown kind")
     geo = geometry(pid)
-    if sideline.ground_point(body.x, body.y, body.frame, geo["yaw"], geo["hor"], geo["ratio"],
-                             geo["height_m"], geo["width"], geo["zoom"]) is None:
+    here = spot(geo, body.x, body.y, body.frame)
+    if here is None:
         return {"ok": False}
     pts = read(d / "pitch.json", [])
     new = {k: v for k, v in body.model_dump().items() if k != "replace"}
@@ -602,13 +662,16 @@ def add_pitch_point(pid: str, body: PitchPoint):
         goals[body.replace] = new
         write(d / "pitch.json", [p for p in pts if p["kind"] != "goal"] + goals)
         return {"ok": True}
-    here = sideline.ground_point(body.x, body.y, body.frame, geo["yaw"], geo["hor"], geo["ratio"],
-                                 geo["height_m"], geo["width"], geo["zoom"])
+    line = body.kind in sideline.LINES
+    if body.kind == "circle":
+        if sum(p["kind"] == "circle" for p in pts) >= 16:
+            return {"ok": False, "full": True}
+        write(d / "pitch.json", pts + [new])
+        return {"ok": True}
     for q in pts:
         if q["kind"] == body.kind:
-            there = sideline.ground_point(q["x"], q["y"], q["frame"], geo["yaw"], geo["hor"],
-                                          geo["ratio"], geo["height_m"], geo["width"], geo["zoom"])
-            if there is not None and float(((here - there) ** 2).sum()) ** 0.5 < 8:
+            there = spot(geo, q["x"], q["y"], q["frame"])
+            if there is not None and float(((here - there) ** 2).sum()) ** 0.5 < (4 if line else 8):
                 return {"ok": False, "close": True}
     if sum(p["kind"] == body.kind for p in pts) >= (4 if body.kind == "corner" else 2):
         return {"ok": False, "full": True}
@@ -652,12 +715,20 @@ def pitch_overlay(pid: str):
 
         box = [at(-hl, -hw), at(hl, -hw), at(hl, hw), at(-hl, hw)]
         lines = [[box[i], box[(i + 1) % 4]] for i in range(4)] + [[at(0, -hw), at(0, hw)]]
-    return {"focal": geo["focal"], "camera_m": round(geo["ratio"] * geo["height_m"], 2),
+    cam = geo["camera"]
+    solved = None if cam is None else {
+        "zoom": round(cam.focal / (sideline.FOCAL_PX_AT_1920 * cam.width / 1920), 1),
+        "height_m": round(cam.ratio * geo["height_m"], 1),
+        "to_picture": [[float(f"{v:.5g}") for v in m.ravel()]
+                       for m in cam.to_picture(geo["height_m"])]}
+    return {"solved": solved,
+            "focal": geo["focal"], "camera_m": round(geo["ratio"] * geo["height_m"], 2),
             "yaw": [round(float(v), 4) for v in geo["yaw"]],
             "hor": [round(float(v), 1) for v in geo["hor"]],
             "points": [[round(float(t), 2) for t in w] for k in world for w in world[k]],
             "lines": lines, "size": [round(pitch["length"], 1), round(pitch["width"], 1)]
-            if pitch else None, "from": pitch["from"] if pitch else None}
+            if pitch else None, "from": pitch["from"] if pitch else None,
+            "width_from": pitch.get("width_from") if pitch else None}
 
 
 class Settings(BaseModel):
@@ -668,6 +739,8 @@ class Settings(BaseModel):
     position: str | None = None
     age: str | None = None
     zoom: float | None = None
+    pitch_width_m: float | None = None
+    circle_radius_m: float | None = None
 
 
 @app.get("/api/projects/{pid}/assessment/figures")
@@ -696,6 +769,7 @@ def settings(pid: str, body: Settings):
         meta[key] = value
     write(d / "project.json", meta)
     _scenes.pop(pid, None)      # positions depend on the zoom and the player's height
+    _cameras.pop(pid, None)
     return {"ok": True}
 
 

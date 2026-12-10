@@ -218,6 +218,9 @@
     <h2>Pitch</h2>
     <div class="note" id="pitchinfo"></div>
     <div class="row">
+      <button id="plines">Mark the pitch lines</button>
+      <button id="pfar">Mark the far side line</button>
+      <button id="pcircle">Mark the centre circle</button>
       <button id="pcorner">Mark corners</button>
       <button id="pgoal">Mark goals</button>
       <button id="pswap">Swap ends</button>
@@ -226,6 +229,11 @@
       <button id="pundo">Undo</button>
       <button id="pclear">Clear</button>
     </div>
+    <div class="row" style="margin-top:8px"><label class="note" style="margin:0">Width of the pitch in metres, if the far side has no line (empty = standard shape):</label><input type="number" id="pwidth" min="8" max="80" step="1" style="width:80px"></div>
+    <div class="row" style="margin-top:8px"><label class="note" style="margin:0">Radius of the painted centre circle in metres (9.15 on a full-size pitch):</label><input type="number" id="pradius" min="1" max="12" step="0.05" style="width:80px"></div>
+    <div class="note" id="caminfo"></div>
+    <div class="note"><b>If a centre circle is painted, mark it:</b> press "Mark the centre circle" and click six or more points spread round the painted circle (near side, far side, left and right). Its known size corrects the camera's tilt and height, which makes every distance more exact.</div>
+    <div class="note"><b>Most exact: mark the pitch lines.</b> Press "Mark the pitch lines" and click two points, well apart, on each of three lines: the goal line his team defends, the goal line they attack, and the touchline nearest the camera. The two points on a line can be at different moments of the video. If the far touchline is painted, mark it too; if not, type the width.</div>
     <div class="note"><b>Quickest: mark the two goals.</b> Press "Mark goals", pause where a goal is in view and click the middle of its goal line on the grass: <b>first the goal his team defends, then the goal they attack</b> (they can be at different moments). The board is drawn as the camera sees the pitch, with an arrow for the direction his team attacks; if the arrow points the wrong way, press "Swap ends". Marking the four corners as well makes the width exact. The pitch is drawn in blue over the video so you can check it lines up.</div>
     <h2>Analysis</h2>
     <button class="primary" id="analyse">Run analysis</button>
@@ -303,13 +311,19 @@ async function loadPitch() {
   G = await api(`/api/projects/${P.id}/pitch`);
   const pts = P.pitch_points, nc = pts.filter(p => p.kind === 'corner').length, ng = pts.filter(p => p.kind === 'goal').length;
   $('pitchinfo').innerHTML = G.size
-    ? `Pitch set from your ${G.from}: about <b>${G.size[0]} × ${G.size[1]} m</b>. ${nc}/4 corners, ${ng}/2 goals marked.`
+    ? `Pitch set from your ${G.from}: about <b>${G.size[0]} × ${G.size[1]} m</b>${G.from === 'lines' ? ` (width from ${G.width_from === 'far line' ? 'the far line' : G.width_from === 'typed' ? 'the number you typed' : G.width_from === 'players' ? 'how far the opponents spread; type the real width below or mark the far line if you know it' : 'the standard shape; type the real width below if you know it'})` : ''}. ${pts.filter(p => p.kind.endsWith('_line')).length / 2} lines, ${nc}/4 corners, ${ng}/2 goals marked.`
     : `Not set: the board shows an estimated pitch. ${nc}/4 corners, ${ng}/2 goals marked.`;
   $('modebar').classList.toggle('hidden', !pitchMode); $('modetext').textContent = {corner: 'Marking the pitch corners: clicks on the video now set corners, not the player.', goal: 'Marking the goals: clicks on the video now set goals, not the player.', attack: 'Click the goal his team attacks (middle of the goal line, on the grass).', own: 'Click the goal his team defends (middle of the goal line, on the grass).'}[pitchMode] || '';
+  $('pcircle').classList.toggle('primary', pitchMode === 'circle'); if (pitchMode === 'circle') $('modetext').textContent = `Marking the centre circle: click points spread round the painted circle (${pts.filter(p => p.kind === 'circle').length} so far, at least 6).`;
+  if (document.activeElement !== $('pradius')) $('pradius').value = P.circle_radius_m;
+  $('caminfo').innerHTML = G.solved ? `Camera followed automatically through the video: zoom about <b>${G.solved.zoom}×</b>, about <b>${G.solved.height_m} m</b> above the pitch.` : 'The camera has not been followed through this video yet. Run the analysis once; it takes a couple of minutes the first time.';
+  $('plines').classList.toggle('primary', !!LINE_TEXT[pitchMode] && pitchMode !== 'far_line'); $('pfar').classList.toggle('primary', pitchMode === 'far_line'); if (LINE_TEXT[pitchMode]) $('modetext').textContent = `${LINE_TEXT[pitchMode]} Click two points on it, well apart (${pts.filter(p => p.kind === pitchMode).length} of 2 done).`; if (document.activeElement !== $('pwidth')) $('pwidth').value = P.pitch_width_m || '';
   $('pcorner').classList.toggle('primary', pitchMode === 'corner'); $('pgoal').classList.toggle('primary', pitchMode === 'goal'); $('pattack').classList.toggle('primary', pitchMode === 'attack'); $('pown').classList.toggle('primary', pitchMode === 'own');
   draw();
 }
 function project(w, f) {        // ground point in metres -> picture, for the current frame
+  if (G.solved) { const m = G.solved.to_picture[Math.min(f, G.solved.to_picture.length - 1)], d = m[6] * w[0] + m[7] * w[1] + m[8];
+    if (d < 0.5) return null; const q = [(m[0] * w[0] + m[1] * w[1] + m[2]) / d, (m[3] * w[0] + m[4] * w[1] + m[5]) / d]; return Math.abs(q[0]) > 20000 || Math.abs(q[1]) > 20000 ? null : q; }
   const th = G.yaw[f], xc = w[0] * Math.cos(th) - w[1] * Math.sin(th), zc = w[0] * Math.sin(th) + w[1] * Math.cos(th);
   return zc < 1.5 ? null : [c.width / 2 + G.focal * xc / zc, G.hor[f] + G.focal * G.camera_m / zc];
 }
@@ -417,6 +431,23 @@ c.onclick = async e => {
     pitchMode = null; await refresh(); $('hint').textContent = 'Goal changed. The board is being redrawn.'; if (P.board) $('analyse').click();
     return;
   }
+  if (pitchMode === 'circle') {
+    const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: 'circle'});
+    if (!res.ok) { $('hint').textContent = res.full ? 'That is enough points on the circle. Press "Stop marking the pitch".' : 'That point is not on the ground. Click the painted circle where it lies on the grass.'; return; }
+    await refresh(); const n = P.pitch_points.filter(p => p.kind === 'circle').length;
+    $('hint').textContent = n < 6 ? `${n} of at least 6 points on the circle. Spread them round it.` : `${n} points on the circle. Add more, or press "Stop marking the pitch"; then run the analysis again.`;
+    return;
+  }
+  if (LINE_TEXT[pitchMode]) {
+    const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: pitchMode});
+    if (!res.ok) { $('hint').textContent = res.close ? 'Too close to the first point: click the same line at least 4 m further along (another moment of the video is fine).' : res.full ? 'That line already has two points. Use Undo or Clear to change it.' : 'That point is not on the ground. Click the line where it lies on the grass.'; return; }
+    await refresh();
+    const left = k => P.pitch_points.filter(p => p.kind === k).length < 2;
+    if (!left(pitchMode)) { pitchMode = pitchMode === 'far_line' ? null : LINE_ORDER.find(left) || null; loadPitch();
+      $('hint').textContent = pitchMode ? 'Line marked. Now the next one: see the blue bar over the video.' : 'Lines marked. Check the blue outline against the real pitch.';
+      if (!pitchMode && P.board) $('analyse').click(); }
+    return;
+  }
   if (pitchMode) {
     const res = await api(`/api/projects/${P.id}/pitch`, 'POST', {frame: frameAt(v.currentTime), x, y, kind: pitchMode});
     if (!res.ok) { $('hint').textContent = res.close ? `That is the same spot as a ${pitchMode} you already marked. Each ${pitchMode} is a different place on the pitch.` : res.full ? `All ${pitchMode}s are already marked. Use Undo or Clear to change them.` : 'That point is not on the ground. Click where the corner touches the grass.'; return; }
@@ -433,6 +464,13 @@ c.onclick = async e => {
 };
 $('undo').onclick = async () => { await api(`/api/projects/${P.id}/marks`, 'DELETE'); refresh(); };
 $('reset').onclick = async () => { await api(`/api/projects/${P.id}/marks?all=true`, 'DELETE'); refresh(); };
+const LINE_ORDER = ['own_line', 'attack_line', 'near_line'];
+const LINE_TEXT = {own_line: 'Marking the goal line his team DEFENDS.', attack_line: 'Marking the goal line they ATTACK.', near_line: 'Marking the touchline nearest the camera.', far_line: 'Marking the far touchline.'};
+$('plines').onclick = () => { const next = LINE_ORDER.find(k => P.pitch_points.filter(p => p.kind === k).length < 2); if (LINE_TEXT[pitchMode] || !next) { pitchMode = null; if (!next) $('hint').textContent = 'All three lines are marked. Use Undo or Clear to change them.'; } else { pitchMode = next; v.pause(); } loadPitch(); };
+$('pcircle').onclick = () => { pitchMode = pitchMode === 'circle' ? null : 'circle'; if (pitchMode) v.pause(); loadPitch(); };
+$('pradius').onchange = async e => { await api(`/api/projects/${P.id}/settings`, 'POST', {circle_radius_m: +e.target.value || 9.15}); await refresh(); if (P.board) $('analyse').click(); };
+$('pfar').onclick = () => { pitchMode = pitchMode === 'far_line' ? null : 'far_line'; if (pitchMode) v.pause(); loadPitch(); };
+$('pwidth').onchange = async e => { await api(`/api/projects/${P.id}/settings`, 'POST', {pitch_width_m: +e.target.value || 0}); await refresh(); if (P.board) $('analyse').click(); };
 const setMode = m => { pitchMode = pitchMode === m ? null : m; if (pitchMode) { v.pause(); $('hint').textContent = `Marking ${m}s: pause where one is in view and click it on the ground.`; } loadPitch(); };
 $('pattack').onclick = () => { setMode('attack'); if (pitchMode) $('hint').innerHTML = '<span class="warn">Find the goal his team attacks in the video, pause, and click the middle of its goal line on the grass.</span>'; };
 $('pown').onclick = () => { setMode('own'); if (pitchMode) $('hint').innerHTML = '<span class="warn">Find the goal his team defends in the video, pause, and click the middle of its goal line on the grass.</span>'; };
@@ -553,8 +591,8 @@ function boardWarnings(B) {
   if (P.stale) return '<span class="warn">Marks changed since this analysis. Run it again (Player tab) to update the board.</span>';
   if (B.pitch_from === 'estimate') return '<span class="warn">The pitch outline here is only a guess drawn around where the players moved. Mark the two goals on the Player tab to put the real pitch here.</span>';
   const z = B.zones, pos = (P.position || '').toLowerCase(); let t = '';
-  if (z) { const want = pos.includes('left') ? 0 : pos.includes('right') ? 2 : -1;
-    if (want >= 0 && z.lanes[want] < Math.max(z.lanes[2 - want], .34)) t += `<span class="warn">By these estimates he was not mostly in the ${P.position} area. Position across the pitch is the least certain part; if the attack arrow points the wrong way, press "Swap ends" on the Player tab.</span>`;
+  if (z) {
+    if (B.width_from === 'players' || B.width_from === 'format') t += `<span class="warn">The far side of this pitch is not marked, so its width is an estimate. The split by thirds (defending, middle, attacking) is measured against the painted lines; the split between left, centre and right is less sure. Type the real width or mark the far line on the Player tab to settle it.</span>`;
     if (z.inside < .85) t += ` <span class="warn">${Math.round((1 - z.inside) * 100)}% of his positions fall outside this pitch, so the pitch marks or the estimates are off.</span>`; }
   return t;
 }

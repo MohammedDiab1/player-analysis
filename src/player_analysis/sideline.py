@@ -54,6 +54,10 @@ def ground_track(boxes: dict, cam: pd.DataFrame, width: int, fps: float,
     reach = depth / np.cos(off)
     out = pd.DataFrame({"frame": frames, "x": reach * np.sin(yaw[frames] + off),
                         "y": reach * np.cos(yaw[frames] + off)}).set_index("frame")
+    return _moving(out, fps)
+
+
+def _moving(out: pd.DataFrame, fps: float) -> pd.DataFrame:
     out[["x", "y"]] = out[["x", "y"]].rolling(int(fps) | 1, center=True, min_periods=5).mean()
     gap = out.index.to_series().diff()
     step = np.hypot(out["x"].diff(), out["y"].diff())
@@ -61,6 +65,38 @@ def ground_track(boxes: dict, cam: pd.DataFrame, width: int, fps: float,
     out["speed"] = speed.where(speed <= MAX_SPEED)
     out["step"] = (out["speed"] * gap / fps).fillna(0.0)
     return out.dropna(subset=["x", "y"])
+
+
+def feet_on_ground(box: np.ndarray, frames: np.ndarray, cam, height_m: float) -> np.ndarray:
+    """Where each person box stands, from where its feet touch the ground. When the
+    picture cuts the feet off, from the top of the head and the person's height."""
+    mid = (box[:, 0] + box[:, 2]) / 2
+    xy = cam.ground(mid, box[:, 3], frames, height_m)
+    cut = box[:, 3] >= cam.height - 6
+    if cut.any():
+        xy[cut] = cam.ground(mid[cut], box[cut, 1], np.asarray(frames)[cut], height_m,
+                             lift=0.97 * height_m)
+    return xy
+
+
+def ground_track_cam(boxes: dict, cam, fps: float, height_m: float) -> pd.DataFrame:
+    """As ground_track, with a solved camera (camera.solve)."""
+    frames = np.array(sorted(f for f in boxes if f < len(cam.turn)))
+    xy = feet_on_ground(np.array([boxes[f] for f in frames]), frames, cam, height_m)
+    out = pd.DataFrame({"frame": frames, "x": xy[:, 0], "y": xy[:, 1]}).set_index("frame")
+    return _moving(out.dropna(), fps)
+
+
+def scene_cam(people: pd.DataFrame, cam, height_m: float) -> tuple[np.ndarray, np.ndarray]:
+    """As scene, with a solved camera."""
+    box = people[["x0", "y0", "x1", "y1"]].to_numpy(float)
+    frames = np.minimum(people["frame"].to_numpy(int), len(cam.turn) - 1)
+    xy = feet_on_ground(box, frames, cam, height_m)
+    top = people.groupby("track_id")[["c0", "c1", "c2"]].transform("median").to_numpy()
+    side = pink_bib(top).astype(int)
+    far = np.hypot(xy[:, 0], xy[:, 1])
+    side[(box[:, 3] >= cam.height - 6) | ~(far >= BYSTANDER_M)] = -1
+    return np.nan_to_num(xy, nan=1e6), side
 
 
 def horizon(people: pd.DataFrame, frame_height: int, total: int) -> tuple[float, np.ndarray]:
@@ -100,11 +136,65 @@ FORMATS = {5: (37.0, 27.0, 6.0, 14.0, 3.66, 3.0), 7: (55.0, 37.0, 9.1, 16.5, 3.6
            9: (73.0, 46.0, 11.9, 29.3, 4.88, 6.4), 11: (100.0, 64.0, 16.5, 40.3, 7.32, 9.15)}
 
 
-def fit_pitch(corners: list, goals: list, players: int = 7) -> dict | None:
-    """Rectangle for the pitch from marked corners (4) or goals (2). Goals are
+LINES = ("own_line", "attack_line", "near_line", "far_line")
+
+
+def fit_lines(lines: dict, players: int = 7, width_m: float | None = None) -> dict | None:
+    """Rectangle for the pitch from two points on each of: the goal line his team
+    defends, the goal line they attack and the near touchline (the far touchline
+    too, if it is painted). Without a far line the width is `width_m`, or the
+    standard shape for the format."""
+    try:
+        own, att, near = (np.array(lines[k], float)[:2] for k in LINES[:3])
+    except KeyError:
+        return None
+    if min(len(own), len(att), len(near)) < 2:
+        return None
+
+    def unit(v):
+        return v / max(1e-9, float(np.linalg.norm(v)))
+
+    along = unit(near[1] - near[0])
+    total = along.copy()
+    for goal_line in (own, att):        # goal lines run across: turn them a quarter
+        d = unit(goal_line[1] - goal_line[0])
+        p = np.array([-d[1], d[0]])
+        total += p if p @ along >= 0 else -p
+    along = unit(total)
+    a, b = float((own @ along).mean()), float((att @ along).mean())
+    if b < a:
+        along, a, b = -along, -a, -b
+    length = b - a
+    if length < 5:
+        return None
+    across = np.array([-along[1], along[0]])
+    v_near = float((near @ across).mean())
+    far = np.array(lines.get("far_line", []), float)[:2]
+    if len(far) == 2:
+        v_far = float((far @ across).mean())
+        wide, side = abs(v_far - v_near), (1.0 if v_far >= v_near else -1.0)
+    else:
+        shape = FORMATS.get(players, FORMATS[7])
+        wide = float(width_m) if width_m else length * shape[1] / shape[0]
+        side = 1.0 if float((np.vstack([own, att]) @ across).mean()) >= v_near else -1.0
+    if wide < 5:
+        return None
+    centre = along * (a + b) / 2 + across * (v_near + side * wide / 2)
+    return {"centre": centre, "axis": along, "length": float(length), "width": float(wide),
+            "from": "lines", "directed": True, "inward": across * side,
+            "near_edge": along * (a + b) / 2 + across * v_near,
+            "width_from": "far line" if len(far) == 2 else "typed" if width_m else "format"}
+
+
+def fit_pitch(corners: list, goals: list, players: int = 7, lines: dict | None = None,
+              width_m: float | None = None) -> dict | None:
+    """Rectangle for the pitch from marked lines, corners (4) or goals (2). Goals are
     given as (own goal, goal attacked), which also sets the attacking direction.
     With goals only, the width follows the standard shape for the format."""
     shape = FORMATS.get(players, FORMATS[7])
+    got = fit_lines(lines, players, width_m) if lines else None
+    if got:
+        return got
     c = np.array(corners, float)
     g = np.array(goals, float)
     if len(c) >= 4 and min(np.linalg.norm(c[i] - c[j]) for i in range(4) for j in range(i)) < 8:

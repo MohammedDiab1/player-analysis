@@ -50,9 +50,9 @@ sentences, for someone who does not know analytics terms. Refer to the player as
 
 What the figures are worth:
 - Everything under "movement" and "position" is estimated from a hand-held phone video. Distances \
-and speeds are good to a few metres or a few km/h. Position across the pitch (wing versus centre) \
-is the least reliable figure. Treat the notes in "reliability" as binding: where they say a figure \
-is uncertain, say so in the same sentence that uses it, and do not build a firm conclusion on it.
+and speeds are good to a few metres or a few km/h. Treat the notes in "reliability" as binding: \
+where they say a figure is uncertain, say so in the same sentence that uses it, and do not build \
+a firm conclusion on it.
 - "moments_on_the_ball" lists the moments the tool found. For each, "nearest_opponent_m" and \
 "teammates_free" describe what was around the player; they do not say what the player did. What \
 he did is only known where "coach_tag" is filled in. Where it is empty, technique, passing and \
@@ -190,6 +190,12 @@ def facts(meta: dict, board: dict, moments: list) -> dict:
     ]
     if pitch_from == "estimate":
         reliability.append("The pitch was not marked, so shares of time by pitch area are unknown.")
+    elif zones and board.get("width_from") in ("players", "format"):
+        reliability.append(
+            "The split by thirds along the pitch is measured against painted lines and is "
+            "reliable. The far side of the pitch is not marked, so how much time the player spent "
+            "on the left, in the centre or on the right is not known and is not given: do not "
+            "judge width or positional discipline, and rate them unknown.")
     elif not zones:
         reliability.append(
             "Where the player was on the pitch (left, centre or right; which third) could not be "
@@ -222,7 +228,8 @@ def facts(meta: dict, board: dict, moments: list) -> dict:
             "pitch_marked_from": pitch_from,
             "percent_of_time_across_the_pitch": dict(zip(
                 ("left_channel", "centre_channel", "right_channel"),
-                (round(v * 100) for v in zones["lanes"]))) if zones else None,
+                (round(v * 100) for v in zones["lanes"])))
+            if zones and board.get("width_from") not in ("players", "format") else None,
             "percent_of_time_along_the_pitch": dict(zip(
                 ("defending_third", "middle_third", "attacking_third"),
                 (round(v * 100) for v in zones["thirds"]))) if zones else None,
