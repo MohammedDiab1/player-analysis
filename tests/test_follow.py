@@ -103,9 +103,9 @@ def test_assessment_layout_is_made_safe():
 
     got = coach.tidy({"headline": "Busy and quick.", "physical": 3, "attributes": "fast",
                       "moments_to_review": [{"time": "1:26"}, "x"],
-                      "training_priorities": ["a", 2]})
+                      "plan": [{"when": "Week 1", "minutes": 15}]})
     assert got["physical"] == "" and got["attributes"] == []
     assert got["moments_to_review"] == [{"time": "1:26", "why": ""}]
-    assert got["training_priorities"] == ["a", "2"]
+    assert got["plan"][0]["minutes"] == "15" and got["plan"][0]["drill"] == ""
     with pytest.raises(RuntimeError):
         coach.tidy({"headline": ""})

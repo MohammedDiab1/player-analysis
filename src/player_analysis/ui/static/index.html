@@ -110,10 +110,28 @@
   #sheetbody .tg { display:inline-block; padding:2px 9px; border-radius:12px; font-size:12px; font-weight:600; margin:0 5px 5px 0; background:#eef1f5; }
   #sheetbody .tg.good { background:#d6f5dd; color:#126b2a; } #sheetbody .tg.bad { background:#fde0e0; color:#a11a1a; } #sheetbody .tg.res { background:#fff1c2; color:#6b5200; } #sheetbody .tg.none { color:#8a94a6; font-weight:400; }
   #sheetbody .fine { color:#5b6880; font-size:12px; margin-top:22px; }
-  #sheetbody .assess { border:1px solid #dde3ea; border-left:4px solid #7c5cff; border-radius:8px; padding:14px 18px; }
-  #sheetbody .assess h3 { font-size:13.5px; margin:14px 0 4px; } #sheetbody .assess p { margin:0 0 6px; } #sheetbody .assess .lead { font-size:16px; font-weight:600; }
-  #sheetbody .assess table { border-collapse:collapse; width:100%; margin:4px 0 8px; } #sheetbody .assess td { border-bottom:1px solid #e6ebf1; padding:5px 8px 5px 0; vertical-align:top; } #sheetbody .assess td:first-child { font-weight:600; white-space:nowrap; width:1%; padding-right:16px; }
-  #sheetbody .assess ol { margin:4px 0 8px; padding-left:20px; } #sheetbody .assess .by { color:#5b6880; font-size:12px; margin-top:10px; }
+  #sheetbody .ahead { display:flex; gap:14px; background:linear-gradient(135deg,#1c2536,#2b2160); color:#fff; border-radius:12px; padding:18px 22px; margin-bottom:14px; break-inside:avoid; }
+  #sheetbody .ahead .q { font-size:54px; line-height:.9; color:#ffc828; font-family:Georgia,serif; } #sheetbody .ahead p { margin:0; font-size:18px; font-weight:600; line-height:1.4; }
+  #sheetbody .acols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  #sheetbody .acard { border-radius:12px; padding:14px 16px; break-inside:avoid; } #sheetbody .acard h3 { margin:0 0 10px; font-size:14px; letter-spacing:.04em; text-transform:uppercase; }
+  #sheetbody .acard.good { background:#e9f8ee; border:1px solid #bfe6cb; } #sheetbody .acard.good h3 { color:#157a40; }
+  #sheetbody .acard.work { background:#fff6e3; border:1px solid #f1dba3; } #sheetbody .acard.work h3 { color:#a06a00; }
+  #sheetbody .pt { margin-bottom:10px; } #sheetbody .pt b { display:block; } #sheetbody .pt span { color:#3a4558; font-size:13px; } #sheetbody .none { color:#8a94a6; margin:0; }
+  #sheetbody .pr { font-style:normal; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; padding:2px 7px; border-radius:10px; margin-left:4px; white-space:nowrap; }
+  #sheetbody h3.ah { font-size:14px; margin:22px 0 8px; }
+  #sheetbody .key { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:#5b6880; margin-bottom:8px; } #sheetbody .key i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; }
+  #sheetbody .attr { display:grid; grid-template-columns:190px 1fr 230px; gap:12px; align-items:center; padding:6px 0; border-bottom:1px solid #eef1f5; break-inside:avoid; }
+  #sheetbody .an { font-weight:600; } #sheetbody .ab { height:10px; background:#eef1f5; border-radius:5px; overflow:hidden; } #sheetbody .ab i { display:block; height:100%; border-radius:5px; }
+  #sheetbody .av { font-size:12.5px; font-weight:600; padding:3px 10px; border-radius:12px; text-align:center; }
+  #sheetbody .agrid { display:grid; grid-template-columns:1fr 1fr; gap:4px 22px; margin-top:16px; } #sheetbody .apara { break-inside:avoid; } #sheetbody .apara h3 { font-size:13.5px; margin:10px 0 3px; } #sheetbody .apara p { margin:0 0 6px; color:#2a3445; }
+  #sheetbody .mrev { display:grid; gap:8px; } #sheetbody .mrev div { display:grid; grid-template-columns:84px 1fr; gap:10px; background:#f3f1ff; border-left:4px solid #7c5cff; border-radius:8px; padding:8px 12px; break-inside:avoid; } #sheetbody .mrev b { color:#4b32c3; }
+  #sheetbody .mrev.pos div { grid-template-columns:170px 1fr; background:#e9f3fc; border-left-color:#2f7fd1; } #sheetbody .mrev.pos b { color:#1d5c9c; }
+  #sheetbody .week { display:grid; grid-template-columns:86px 1fr; gap:12px; margin-bottom:12px; break-inside:avoid; }
+  #sheetbody .wk { color:#fff; font-weight:700; border-radius:10px; display:flex; align-items:center; justify-content:center; text-align:center; padding:8px; }
+  #sheetbody .drill { border:1px solid #dde3ea; border-radius:10px; padding:10px 14px; margin-bottom:8px; } #sheetbody .drill p { margin:5px 0; color:#2a3445; }
+  #sheetbody .dh { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; } #sheetbody .dh em { font-style:normal; color:#5b6880; font-size:12.5px; flex:1; } #sheetbody .dh small { background:#eef1f5; border-radius:10px; padding:2px 9px; font-weight:600; }
+  #sheetbody .drill a { color:#c4302b; font-weight:600; font-size:12.5px; text-decoration:none; } #sheetbody .drill a:hover { text-decoration:underline; }
+  #sheetbody .by { color:#5b6880; font-size:12px; margin-top:10px; }
   @media print { body { display:block; height:auto; overflow:visible; background:#fff; } body > *:not(#sheet) { display:none !important; } #sheet { position:static; background:#fff; overflow:visible; } #sheetbar { display:none; } #sheetbody { margin:0; padding:0; max-width:none; }
     * { -webkit-print-color-adjust:exact; print-color-adjust:exact; } }
   .hidden { display:none !important; }
@@ -723,20 +741,36 @@ function assessmentMissing() {
     : "It sends the figures in this report (no video, no pictures, no name) to Anthropic's Claude.";
   return `<h2>Assessment</h2><p class="sub">Not written yet. Press "Write the assessment" at the top. ${how}</p>`;
 }
+const RATING = {strength: ['#1f9d55', '#e3f6ea', 'Strength', 100], developing: ['#c98a00', '#fff4d6', 'Developing', 62], 'needs work': ['#d64545', '#fde4e4', 'Needs work', 32], unknown: ['#8a94a6', '#eef1f5', 'Not enough information', 0]};
+function ratingOf(a) {
+  const r = (a.rating || '').toLowerCase().trim(); if (RATING[r]) return r;
+  const v = (r + ' ' + (a.verdict || '')).toLowerCase();
+  return /not enough|unknown|insufficient|cannot/.test(v) ? 'unknown' : /needs|review|weak|low|poor/.test(v) ? 'needs work' : /promis|strong|strength|good|excellent|encourag/.test(v) ? 'strength' : 'developing';
+}
+const PRIORITY = {high: ['#d64545', '#fde4e4'], medium: ['#c98a00', '#fff4d6'], low: ['#2f7fd1', '#e3effb']};
 function assessmentHtml() {
   const A = P.assessment; if (!A) return '';
-  const t = A.text, sec = (h, body) => body ? `<h3>${h}</h3><p>${esc(body)}</p>` : '';
-  const rows = (list, a, b) => list.length ? `<table>${list.map(r => `<tr><td>${esc(r[a])}</td><td>${esc(r[b])}</td></tr>`).join('')}</table>` : '';
-  return `<h2>Assessment · written automatically from the figures in this report</h2><div class="assess">
-    ${A.stale ? '<p class="warn" style="color:#a06a00">The figures or tags have changed since this was written. Press "Write the assessment" to update it.</p>' : ''}
-    <p class="lead">${esc(t.headline)}</p>
-    ${sec('Physical', t.physical)}${sec('Positioning', t.positioning)}${sec('Movement off the ball', t.movement)}${sec('On the ball', t.on_the_ball)}
-    ${t.moments_to_review.length ? '<h3>Moments worth watching again</h3>' + rows(t.moments_to_review, 'time', 'why') : ''}
-    ${t.attributes.length ? '<h3>At a glance</h3>' + rows(t.attributes, 'attribute', 'verdict') : ''}
-    ${t.positions_to_try.length ? '<h3>Positions to try</h3>' + rows(t.positions_to_try, 'position', 'why') : ''}
-    ${t.training_priorities.length ? `<h3>What to work on in training</h3><ol>${t.training_priorities.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
-    ${sec('What this cannot tell', t.limits)}
-    <p class="by">Written by an AI model (${esc(A.model || 'unknown')}${A.where === 'local' ? ', running on this computer' : ''}) from the numbers in this report only. It has not watched the video. Treat it as a starting point for the coach's own judgement.</p></div>`;
+  const t = A.text, para = (h, body) => body ? `<div class="apara"><h3>${h}</h3><p>${esc(body)}</p></div>` : '';
+  const strengths = t.strengths || [], improve = t.to_improve || [], plan = t.plan || [], old = t.training_priorities || [];
+  const pri = x => { const k = (x.priority || '').toLowerCase().trim(); return PRIORITY[k] ? k : 'medium'; };
+  const counts = {strength: 0, developing: 0, 'needs work': 0, unknown: 0}; t.attributes.forEach(a => counts[ratingOf(a)]++);
+  const weeks = []; plan.forEach(e => { let w = weeks.find(q => q.when === e.when); if (!w) weeks.push(w = {when: e.when, items: []}); w.items.push(e); });
+  return `<h2>Assessment · written automatically from the figures in this report</h2>
+    ${A.stale ? '<p style="color:#a06a00;font-weight:600">The figures or tags have changed since this was written. Press "Rewrite the assessment" to update it.</p>' : ''}
+    <div class="ahead"><div class="q">“</div><p>${esc(t.headline)}</p></div>
+    <div class="acols">
+      <div class="acard good"><h3>✓ Doing well</h3>${strengths.map(x => `<div class="pt"><b>${esc(x.point)}</b><span>${esc(x.evidence)}</span></div>`).join('') || '<p class="none">Nothing listed.</p>'}</div>
+      <div class="acard work"><h3>▲ To improve</h3>${improve.map(x => `<div class="pt"><b>${esc(x.area)} <i class="pr" style="color:${PRIORITY[pri(x)][0]};background:${PRIORITY[pri(x)][1]}">${pri(x)} priority</i></b><span>${esc(x.why)}</span></div>`).join('') || old.map(x => `<div class="pt"><span>${esc(x)}</span></div>`).join('') || '<p class="none">Nothing listed.</p>'}</div>
+    </div>
+    ${t.attributes.length ? `<h3 class="ah">At a glance</h3><div class="key">${Object.keys(RATING).filter(k => counts[k]).map(k => `<span><i style="background:${RATING[k][0]}"></i>${RATING[k][2]} (${counts[k]})</span>`).join('')}</div>
+      <div class="attrs">${t.attributes.map(a => { const r = RATING[ratingOf(a)]; return `<div class="attr"><div class="an">${esc(a.attribute)}</div><div class="ab"><i style="width:${r[3]}%;background:${r[0]}"></i></div><div class="av" style="color:${r[0]};background:${r[1]}">${esc(a.verdict || r[2])}</div></div>`; }).join('')}</div>` : ''}
+    <div class="agrid">${para('Physical', t.physical)}${para('Positioning', t.positioning)}${para('Movement off the ball', t.movement)}${para('On the ball', t.on_the_ball)}</div>
+    ${t.moments_to_review.length ? `<h3 class="ah">Moments worth watching again</h3><div class="mrev">${t.moments_to_review.map(r => `<div><b>▶ ${esc(r.time)}</b><span>${esc(r.why)}</span></div>`).join('')}</div>` : ''}
+    ${t.positions_to_try.length ? `<h3 class="ah">Positions to try</h3><div class="mrev pos">${t.positions_to_try.map(r => `<div><b>${esc(r.position)}</b><span>${esc(r.why)}</span></div>`).join('')}</div>` : ''}
+    ${weeks.length ? `<h3 class="ah">Suggested four-week plan</h3><div class="plan">${weeks.map((w, n) => `<div class="week"><div class="wk" style="background:${['#7c5cff', '#2f7fd1', '#1f9d55', '#c98a00', '#d64545'][n % 5]}">${esc(w.when)}</div><div class="wi">${w.items.map(e => `<div class="drill"><div class="dh"><b>${esc(e.drill)}</b><em>${esc(e.focus)}</em>${e.minutes ? `<small>${esc(String(e.minutes).replace(/\s*min.*$/i, ''))} min</small>` : ''}</div><p>${esc(e.how)}</p>${e.video_search ? `<a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(e.video_search)}">▶ Find a demonstration video: “${esc(e.video_search)}”</a>` : ''}</div>`).join('')}</div></div>`).join('')}</div>
+      <p class="by">The video links open a YouTube search for the drill; they are not specific videos that anyone has checked. Pick one from a coaching source you trust.</p>` : ''}
+    ${para('What this cannot tell', t.limits)}
+    <p class="by">Written by an AI model (${esc(A.model || 'unknown')}${A.where === 'local' ? ', running on this computer' : ''}) from the numbers in this report only. It has not watched the video. Treat it as a starting point for the coach's own judgement.</p>`;
 }
 $('assessbtn').onclick = async () => {
   const b = $('assessbtn'), n = $('assessnote'); b.disabled = true; n.textContent = P.assessor.where === 'local' ? `Writing with ${P.assessor.model} on this computer… this can take a few minutes.` : 'Writing… this takes up to a minute.';

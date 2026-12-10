@@ -59,6 +59,10 @@ he did is only known where "coach_tag" is filled in. Where it is empty, techniqu
 decision-making are unknown: say so, and never infer them.
 - Counts of passes, decisions, goals and assists come only from the coach's tags. Zero with no \
 tags means "not recorded", not "none".
+- Players at every level stand or walk for most of a match, commonly 60 to 70 percent of the \
+time. A share in that range is normal and says nothing about effort: do not call work rate low, \
+or make it something to improve, on that figure. Judge activity from the number of runs, the \
+distance per minute and the moments on the ball.
 - The clip is short. Judge what it shows and say what a longer sample would be needed for. Do not \
 rate talent or potential.
 
@@ -74,19 +78,34 @@ trying, each tied to a figure. State uncertainty once, where it matters, not in 
 Layout: "headline" is one or two sentences giving your overall impression of this player in this \
 clip. Each of "physical", "positioning", "movement" (runs and movement off the ball) and \
 "on_the_ball" is two to four sentences. For "moments_to_review", use the list \
-"moments_where_a_choice_was_available" and say for each what to look for. "attributes" is a short \
-table of six to ten qualities (for example sprint speed, mobility, work rate, involvement, \
-positional discipline, attacking movement, defensive contribution, decision-making, technique), \
-each with a verdict of a few words such as "promising", "encouraging", "needs review" or, where \
-the figures cannot show it, "not enough information". "positions_to_try" gives one to three \
-positions with the reason. "training_priorities" gives four to six, most important first. \
+"moments_where_a_choice_was_available" and say for each what to look for.
+
+"strengths" lists two to four things the figures show the player doing well, each with the figure \
+it rests on. "to_improve" lists three to five areas to work on, most important first, each with \
+the reason and a priority of "high", "medium" or "low"; where the reason is a figure the notes \
+call uncertain, the priority is at most "medium". "attributes" is a table of six to ten qualities \
+(for example sprint speed, mobility, work rate, involvement, positional discipline, attacking \
+movement, defensive contribution, decision-making, technique), each with a "rating" that is \
+exactly one of "strength", "developing", "needs work" or "unknown" (use "unknown" where the \
+figures cannot show it) and a verdict of a few words. "positions_to_try" gives one to three \
+positions with the reason.
+
+"plan" is a four-week training plan of six to eight entries that follows from "to_improve", for \
+a player of this age practising with a coach or a parent. Each entry has "when" (for example \
+"Week 1"), "focus" (the area it works on), "drill" (the usual name of a well-known football \
+drill), "how" (two sentences: set-up and what to coach), "minutes" (a number) and \
+"video_search" (four to seven words someone would type into a video site to find a \
+demonstration of that drill, including the age group if one is given). Every drill uses a ball and \
+suits the age group; no running or fitness work without a ball. Do not give web addresses or \
+name specific videos or channels.
+
 "limits" says in two sentences what this assessment cannot tell."""
 
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["headline", "physical", "positioning", "movement", "on_the_ball",
-                 "moments_to_review", "attributes", "positions_to_try", "training_priorities",
+    "required": ["headline", "physical", "positioning", "movement", "on_the_ball", "strengths",
+                 "to_improve", "moments_to_review", "attributes", "positions_to_try", "plan",
                  "limits"],
     "properties": {
         "headline": {"type": "string", "description": "One or two sentences: the overall picture."},
@@ -97,14 +116,31 @@ SCHEMA = {
         "moments_to_review": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["time", "why"],
             "properties": {"time": {"type": "string"}, "why": {"type": "string"}}}},
+        "strengths": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["point", "evidence"],
+            "properties": {"point": {"type": "string"}, "evidence": {"type": "string"}}}},
+        "to_improve": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["area", "why", "priority"],
+            "properties": {"area": {"type": "string"}, "why": {"type": "string"},
+                           "priority": {"type": "string", "description": "high, medium or low"}}}},
         "attributes": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False, "required": ["attribute", "verdict"],
+            "type": "object", "additionalProperties": False,
+            "required": ["attribute", "rating", "verdict"],
             "properties": {"attribute": {"type": "string"},
+                           "rating": {"type": "string",
+                                      "description": "strength, developing, needs work or unknown"},
                            "verdict": {"type": "string", "description": "A few words."}}}},
         "positions_to_try": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["position", "why"],
             "properties": {"position": {"type": "string"}, "why": {"type": "string"}}}},
-        "training_priorities": {"type": "array", "items": {"type": "string"}},
+        "plan": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["when", "focus", "drill", "how", "minutes", "video_search"],
+            "properties": {"when": {"type": "string"}, "focus": {"type": "string"},
+                           "drill": {"type": "string"}, "how": {"type": "string"},
+                           "minutes": {"type": "string"},
+                           "video_search": {"type": "string"}}}},
         "limits": {"type": "string", "description": "What this assessment cannot tell."},
     },
 }
@@ -113,9 +149,14 @@ SCHEMA = {
 SHAPE = json.dumps({
     "headline": "...", "physical": "...", "positioning": "...", "movement": "...",
     "on_the_ball": "...", "moments_to_review": [{"time": "m:ss", "why": "..."}],
-    "attributes": [{"attribute": "...", "verdict": "..."}],
+    "strengths": [{"point": "...", "evidence": "..."}],
+    "to_improve": [{"area": "...", "why": "...", "priority": "high | medium | low"}],
+    "attributes": [{"attribute": "...", "rating": "strength | developing | needs work | unknown",
+                    "verdict": "..."}],
     "positions_to_try": [{"position": "...", "why": "..."}],
-    "training_priorities": ["..."], "limits": "..."}, indent=1)
+    "plan": [{"when": "Week 1", "focus": "...", "drill": "...", "how": "...", "minutes": "15",
+              "video_search": "..."}],
+    "limits": "..."}, indent=1)
 
 
 def mmss(seconds: float) -> str:
@@ -252,7 +293,7 @@ def assess_local(figures: dict, model: str) -> dict:
     # blank lines. The reply is checked and tidied afterwards.
     body = {
         "model": model, "stream": False, "think": False,
-        "options": {"temperature": 0.3, "num_ctx": 8192, "num_predict": 3000},
+        "options": {"temperature": 0.3, "num_ctx": 8192, "num_predict": 4500},
         "messages": [{"role": "system", "content": SYSTEM},
                      {"role": "user", "content":
                       "Figures for this player's clip:\n\n" + json.dumps(figures, indent=1)
