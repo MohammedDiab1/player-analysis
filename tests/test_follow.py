@@ -90,6 +90,9 @@ def test_assessment_figures_do_the_arithmetic():
                                                "across the pitch": 1}
     assert f["movement"]["run_distance_m"] == 24 and f["movement"]["longest_run_m"] == 10
     assert f["position"]["percent_of_time_across_the_pitch"]["centre_channel"] == 70
+    bare = coach.facts(meta, {**board, "zones": None}, moments)
+    assert any("could not be measured" in r for r in bare["reliability"])
+    assert bare["position"]["percent_of_time_across_the_pitch"] is None
     assert [m["time"] for m in f["moments_on_the_ball"]] == ["0:10", "1:00"]
     assert f["on_the_ball_summary"]["good_passes"] == 1
     assert f["on_the_ball_summary"]["moments_tagged_by_coach"] == 1

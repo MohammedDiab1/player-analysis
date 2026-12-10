@@ -190,9 +190,13 @@ def facts(meta: dict, board: dict, moments: list) -> dict:
     ]
     if pitch_from == "estimate":
         reliability.append("The pitch was not marked, so shares of time by pitch area are unknown.")
-    elif pitch_from == "goals":
-        reliability.append("Only the two goals were marked; the pitch width is assumed, so the "
-                           "split between wings and centre is uncertain.")
+    elif not zones:
+        reliability.append(
+            "Where the player was on the pitch (left, centre or right; which third) could not be "
+            "measured reliably in this video and is not given. Say so once under positioning. Do "
+            "not judge positioning, width or positional discipline, do not list them as a "
+            "strength or as something to improve, rate them unknown, and do not suggest a "
+            "position on that basis.")
     if not tagged:
         reliability.append("No moment on the ball has been tagged by the coach, so nothing is "
                            "known about what the player did with the ball.")

@@ -664,7 +664,7 @@ function renderBoard() {
   caps('10 metres', sx + 10 * k + 8, sy - 1, 'rgba(255,255,255,.7)', 11, 'left');
 
   // ---- zones: share of his time in each ninth of the pitch
-  if (view === 'where' && cells) {
+  if (view === 'where' && cells && B.position_trusted) {
     bx.strokeStyle = 'rgba(255,255,255,.3)'; bx.lineWidth = 1; bx.setLineDash([5, 7]);
     for (const t of [1 / 3, 2 / 3]) { bx.beginPath(); bx.moveTo(X(lox), Y(loy + Wd * t)); bx.lineTo(X(hix), Y(loy + Wd * t)); bx.stroke(); bx.beginPath(); bx.moveTo(X(lox + L * t), Y(hiy)); bx.lineTo(X(lox + L * t), Y(loy)); bx.stroke(); }
     bx.setLineDash([]);
@@ -716,9 +716,10 @@ function renderBoard() {
     const q = cells.indexOf(Math.max(...cells)), col = q % 3, row = Math.floor(q / 3);
     const third = B.directed ? ['defending third', 'middle third', 'attacking third'][at > 0 ? col : 2 - col] : ['left part', 'middle', 'right part'][col];
     const lane = row === 1 ? 'centre' : B.directed ? ((row === 0) === (at > 0) ? 'left wing' : 'right wing') : (row === 0 ? 'far side' : 'near side');
-    head = `${who} spent the most time in the ${third}, ${lane} (${pct(cells[q])} of the time).`
+    head = !B.position_trusted ? `Roughly where ${who} was: brighter means more time.<small>Shares of time by area (left, centre, right; which third) are not shown. The camera is not yet calibrated for this video, so they would be misleading.</small>`
+      : `${who} spent the most time in the ${third}, ${lane} (${pct(cells[q])} of the time).`
       + (z ? `<small>Across the pitch: left ${pct(z.lanes[0])} · centre ${pct(z.lanes[1])} · right ${pct(z.lanes[2])}. Along it: defending third ${pct(z.thirds[0])} · middle ${pct(z.thirds[1])} · attacking third ${pct(z.thirds[2])}.</small>` : '<small>Each number is the share of his time in that ninth of the pitch.</small>');
-    key = `<span>${sw('ramp', '')}less time → more time</span><span><b>%</b>&nbsp;share of his time in each ninth of the pitch</span>` + nowKey;
+    key = `<span>${sw('ramp', '')}less time → more time</span>${B.position_trusted ? '<span><b>%</b>&nbsp;share of his time in each ninth of the pitch</span>' : ''}` + nowKey;
   } else if (view === 'runs') {
     const total = Math.round(B.runs.reduce((a, r) => a + r.length_m, 0)), long = Math.round(Math.max(0, ...B.runs.map(r => r.length_m)));
     head = `${nruns} runs, ${total} m in total; the longest was ${long} m.` + (B.directed ? `<small>${dirCount.forward} forward · ${dirCount.back} back toward his own goal · ${dirCount.across} across the pitch. The arrow shows where each run ended; click one to watch it.</small>` : '<small>The arrow shows where each run ended; click one to watch it.</small>');

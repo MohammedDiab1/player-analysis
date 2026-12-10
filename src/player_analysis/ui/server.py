@@ -377,7 +377,11 @@ def analyse(pid: str, say) -> None:
     board["format"] = players
     names = ("box_depth", "box_width", "goal_width", "circle")
     board["markings"] = {n: round(v * scale, 2) for n, v in zip(names, shape[2:])}
-    if pitch:   # share of time in each third of the pitch, both ways
+    # Shares of time by pitch area are only worth showing when the camera has been
+    # calibrated against the painted lines; estimates from the players' sizes are not
+    # good enough (the split swings with the assumed zoom).
+    board["position_trusted"] = bool(pitch and pitch["from"] == "calibration")
+    if board["position_trusted"]:
         u = np.clip((pts[:, 0] - lo[0]) / (hi[0] - lo[0]), 0, 0.999)
         w = np.clip((pts[:, 1] - lo[1]) / (hi[1] - lo[1]), 0, 0.999)
         inside = float(((pts >= lo - 3) & (pts <= hi + 3)).all(axis=1).mean())
