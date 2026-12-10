@@ -135,13 +135,22 @@ Detection models, pitch mapping and the team classifier come from
 
 ## Written assessment (optional)
 
-In the app's player report, "Write the assessment" sends the figures in the report to Claude
-(Anthropic's API) and adds a written assessment: what the clip shows, moments worth watching
-again, and what to work on. Only numbers are sent: no video, no pictures, no name. It needs
-Anthropic credentials in the terminal that starts the app:
+In the app's player report, "Write the assessment" gives the figures in the report to a language
+model and adds a written assessment: what the clip shows, moments worth watching again, and what
+to work on. Only numbers are given to it: no video, no pictures, no name.
+
+By default it uses a local model served by [Ollama](https://ollama.com) on the same computer, so
+nothing leaves the machine:
 
 ```bash
-export ANTHROPIC_API_KEY=...   # or: ant auth login
+ollama pull gemma3:12b        # once
+player-analysis ui
+```
+
+`PLAYER_ANALYSIS_LOCAL_MODEL` picks another local model. To use Claude (Anthropic's API) instead:
+
+```bash
+export PLAYER_ANALYSIS_ASSESSOR=claude ANTHROPIC_API_KEY=...
 player-analysis ui
 ```
 

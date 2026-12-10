@@ -720,10 +720,10 @@ function assessmentHtml() {
     ${t.positions_to_try.length ? '<h3>Positions to try</h3>' + rows(t.positions_to_try, 'position', 'why') : ''}
     ${t.training_priorities.length ? `<h3>What to work on in training</h3><ol>${t.training_priorities.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
     ${sec('What this cannot tell', t.limits)}
-    <p class="by">Written by an AI model (Claude) from the numbers in this report only. It has not watched the video. Treat it as a starting point for the coach's own judgement.</p></div>`;
+    <p class="by">Written by an AI model (${esc(A.model || 'unknown')}${A.where === 'local' ? ', running on this computer' : ''}) from the numbers in this report only. It has not watched the video. Treat it as a starting point for the coach's own judgement.</p></div>`;
 }
 $('assessbtn').onclick = async () => {
-  const b = $('assessbtn'), n = $('assessnote'); b.disabled = true; n.textContent = 'Writing… this takes up to a minute.';
+  const b = $('assessbtn'), n = $('assessnote'); b.disabled = true; n.textContent = P.assessor.where === 'local' ? `Writing with ${P.assessor.model} on this computer… this can take a few minutes.` : 'Writing… this takes up to a minute.';
   try { await api(`/api/projects/${P.id}/assessment`, 'POST'); n.textContent = ''; await refresh(); await buildReport(); }
   catch (err) { n.innerHTML = `<span class="warn">${esc(err.message)}</span>`; }
   b.disabled = false;
@@ -760,7 +760,7 @@ async function buildReport() {
     <div class="nums">${[[mv.distance_m + ' m', 'distance covered'], [mv.fastest_kmh + ' km/h', 'top speed'], [B.runs.length, 'runs'], [Math.round((mv.pace[2].share + mv.pace[3].share) * 100) + '%', 'of the time running or sprinting']].map(t => num(t)).join('')}</div>
     <h2>With the ball · from the coach's tags (${tagged} of ${s.moments} moments tagged)</h2>
     <div class="nums">${[[`${s.good_passes} / ${s.good_passes + s.bad_passes}`, 'passes that reached a teammate'], [acc, 'pass accuracy'], [`${s.good_decisions} / ${s.good_decisions + s.better_options}`, 'good decisions'], [`${s.goals} · ${s.assists} · ${s.dangerous_attacks}`, 'goals · assists · dangerous attacks']].map(t => num(t, 'tag')).join('')}</div>
-    ${assessmentHtml() || '<h2>Assessment</h2><p class="sub">Not written yet. Press "Write the assessment" at the top: it sends the figures in this report (no video, no pictures, no name) to Anthropic\'s Claude and adds its assessment here.</p>'}
+    ${assessmentHtml() || '<h2>Assessment</h2><p class="sub">Not written yet. Press "Write the assessment" at the top. ${P.assessor.where === 'local' ? `It is written on this computer by the local model ${esc(P.assessor.model)}; nothing leaves the machine.` : `It sends the figures in this report (no video, no pictures, no name) to Anthropic\'s Claude.`}</p>'}
     <h2>On the pitch</h2>
     ${boards.map(b => `<figure><div class="fh">${b.head}</div><img src="${b.img}"><div class="fk">${b.key}</div></figure>`).join('')}
     <h2>Moments on the ball</h2>

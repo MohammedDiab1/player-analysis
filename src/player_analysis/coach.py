@@ -1,16 +1,34 @@
 """A written assessment of one player's clip, from the measured numbers.
 
 `facts` turns the analysis into plain figures (all arithmetic is done here, so
-the model never has to read a chart or add anything up); `assess` asks Claude
-to write the assessment from them. Nothing but those figures is sent: no video,
-no pictures, no name.
+the model never has to read a chart or add anything up); `assess` asks a model
+to write the assessment from them. Nothing but those figures is given to it: no
+video, no pictures, no name.
+
+By default the model is a local one served by Ollama on this computer (Gemma),
+so nothing leaves the machine. Set PLAYER_ANALYSIS_ASSESSOR=claude to use
+Anthropic's API instead, and PLAYER_ANALYSIS_LOCAL_MODEL to pick another local
+model.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import urllib.error
+import urllib.request
 
 MODEL = "claude-opus-5-5"
+OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+if not OLLAMA.startswith("http"):
+    OLLAMA = "http://" + OLLAMA
+
+
+def backend() -> dict:
+    """Which model writes the assessment."""
+    if os.environ.get("PLAYER_ANALYSIS_ASSESSOR", "local").lower() == "claude":
+        return {"where": "claude", "model": MODEL}
+    return {"where": "local", "model": os.environ.get("PLAYER_ANALYSIS_LOCAL_MODEL", "gemma3:12b")}
 
 SYSTEM = """You write short player assessments for a grassroots football coach, from figures \
 that a video-analysis tool measured on one clip of one player.
@@ -153,6 +171,64 @@ def facts(meta: dict, board: dict, moments: list) -> dict:
 
 
 def assess(figures: dict) -> dict:
+    """The written assessment, from the local model or from Claude (see `backend`)."""
+    use = backend()
+    got = assess_local(figures, use["model"]) if use["where"] == "local" else assess_claude(figures)
+    got["text"] = tidy(got["text"])
+    got["where"] = use["where"]
+    return got
+
+
+def tidy(text: dict) -> dict:
+    """Small local models do not always keep to the layout: make it safe to show."""
+    if not isinstance(text, dict):
+        raise RuntimeError("The model did not return an assessment in the expected layout.")
+    out = {}
+    for key, spec in SCHEMA["properties"].items():
+        value = text.get(key)
+        if spec["type"] == "string":
+            out[key] = value if isinstance(value, str) else ""
+        elif spec["items"]["type"] == "string":
+            out[key] = [str(v) for v in value] if isinstance(value, list) else []
+        else:
+            need = spec["items"]["required"]
+            out[key] = [{k: str(v.get(k, "")) for k in need}
+                        for v in (value if isinstance(value, list) else []) if isinstance(v, dict)]
+    if not out["headline"]:
+        raise RuntimeError("The model returned an empty assessment; try again.")
+    return out
+
+
+def assess_local(figures: dict, model: str) -> dict:
+    """Ask a model served by Ollama on this computer."""
+    body = {
+        "model": model, "stream": False, "format": SCHEMA,
+        "options": {"temperature": 0.2, "num_ctx": 8192},
+        "messages": [{"role": "system", "content": SYSTEM},
+                     {"role": "user", "content":
+                      "Figures for this player's clip:\n\n" + json.dumps(figures, indent=1)}],
+    }
+    request = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=900) as reply:
+            got = json.load(reply)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")[:300]
+        if e.code == 404:
+            raise RuntimeError(f"The local model '{model}' is not downloaded yet. In a terminal: "
+                               f"ollama pull {model}") from e
+        raise RuntimeError(f"The local model returned an error ({e.code}): {detail}") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise RuntimeError("The local model is not running. Install Ollama, start it, and run "
+                           f"`ollama pull {model}` once.") from e
+    try:
+        return {"text": json.loads(got["message"]["content"]), "model": got.get("model", model)}
+    except (KeyError, ValueError) as e:
+        raise RuntimeError("The local model's answer could not be read; try again.") from e
+
+
+def assess_claude(figures: dict) -> dict:
     """Ask Claude for the written assessment. Needs Anthropic credentials."""
     import anthropic
 

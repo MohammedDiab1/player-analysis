@@ -176,7 +176,8 @@ def assessment_of(pid: str):
         now = figures(pid)
     except HTTPException:
         now = None
-    return {"text": got["text"], "model": got.get("model"), "stale": now != got.get("figures")}
+    return {"text": got["text"], "model": got.get("model"), "where": got.get("where", "claude"),
+            "stale": now != got.get("figures")}
 
 
 def marks_key(marks: list) -> str:
@@ -482,6 +483,7 @@ def project(pid: str):
         + str(meta.get("format", 7)),
         "format": int(meta.get("format", 7)), "position": meta.get("position", ""),
         "age": meta.get("age", ""), "assessment": assessment_of(pid),
+        "assessor": coach.backend(),
         "pitch_points": read(d / "pitch.json", []),
         "outcomes": OUTCOMES, "decisions": DECISIONS, "results": RESULTS, "job": _jobs.get(pid),
     }

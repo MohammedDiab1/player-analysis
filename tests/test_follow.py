@@ -93,3 +93,17 @@ def test_assessment_figures_do_the_arithmetic():
     assert f["on_the_ball_summary"]["good_passes"] == 1
     assert f["on_the_ball_summary"]["moments_tagged_by_coach"] == 1
     assert "Sam" not in str(f)          # the name is never sent
+
+
+def test_assessment_layout_is_made_safe():
+    import pytest
+
+    from player_analysis import coach
+
+    got = coach.tidy({"headline": "Busy and quick.", "physical": 3, "attributes": "fast",
+                      "moments_to_review": [{"time": "1:26"}, "x"], "training_priorities": ["a", 2]})
+    assert got["physical"] == "" and got["attributes"] == []
+    assert got["moments_to_review"] == [{"time": "1:26", "why": ""}]
+    assert got["training_priorities"] == ["a", "2"]
+    with pytest.raises(RuntimeError):
+        coach.tidy({"headline": ""})
