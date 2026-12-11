@@ -315,6 +315,7 @@ async function loadPitch() {
     : `Not set: the board shows an estimated pitch. ${nc}/4 corners, ${ng}/2 goals marked.`;
   $('modebar').classList.toggle('hidden', !pitchMode); $('modetext').textContent = {corner: 'Marking the pitch corners: clicks on the video now set corners, not the player.', goal: 'Marking the goals: clicks on the video now set goals, not the player.', attack: 'Click the goal his team attacks (middle of the goal line, on the grass).', own: 'Click the goal his team defends (middle of the goal line, on the grass).'}[pitchMode] || '';
   $('pcircle').classList.toggle('primary', pitchMode === 'circle'); if (pitchMode === 'circle') $('modetext').textContent = `Marking the centre circle: click points spread round the painted circle (${pts.filter(p => p.kind === 'circle').length} so far, at least 6).`;
+  const farMarked = pts.filter(p => p.kind === 'far_line').length >= 2; $('pwidth').disabled = farMarked; $('pwidth').title = farMarked ? 'The far side line is marked, so the width comes from it.' : '';
   if (document.activeElement !== $('pradius')) $('pradius').value = P.circle_radius_m;
   $('caminfo').innerHTML = G.solved ? `Camera followed automatically through the video: zoom about <b>${G.solved.zoom}×</b>, about <b>${G.solved.height_m} m</b> above the pitch.` : 'The camera has not been followed through this video yet. Run the analysis once; it takes a couple of minutes the first time.';
   $('plines').classList.toggle('primary', !!LINE_TEXT[pitchMode] && pitchMode !== 'far_line'); $('pfar').classList.toggle('primary', pitchMode === 'far_line'); if (LINE_TEXT[pitchMode]) $('modetext').textContent = `${LINE_TEXT[pitchMode]} Click two points on it, well apart (${pts.filter(p => p.kind === pitchMode).length} of 2 done).`; if (document.activeElement !== $('pwidth')) $('pwidth').value = P.pitch_width_m || '';
@@ -463,7 +464,12 @@ c.onclick = async e => {
   await refresh();
 };
 $('undo').onclick = async () => { await api(`/api/projects/${P.id}/marks`, 'DELETE'); refresh(); };
-$('reset').onclick = async () => { await api(`/api/projects/${P.id}/marks?all=true`, 'DELETE'); refresh(); };
+$('reset').onclick = async () => {      // two clicks: this clears every mark on the player
+  const b = $('reset');
+  if (!b.dataset.sure && P.marks.length) { b.dataset.sure = '1'; b.textContent = `Click again to clear all ${P.marks.length} marks`; b.classList.add('primary'); setTimeout(() => { delete b.dataset.sure; b.textContent = 'Choose another player'; b.classList.remove('primary'); }, 5000); return; }
+  delete b.dataset.sure; b.textContent = 'Choose another player'; b.classList.remove('primary');
+  await api(`/api/projects/${P.id}/marks?all=true`, 'DELETE'); await refresh(); $('pickbtn').click();
+};
 const LINE_ORDER = ['own_line', 'attack_line', 'near_line'];
 const LINE_TEXT = {own_line: 'Marking the goal line his team DEFENDS.', attack_line: 'Marking the goal line they ATTACK.', near_line: 'Marking the touchline nearest the camera.', far_line: 'Marking the far touchline.'};
 $('plines').onclick = () => { const next = LINE_ORDER.find(k => P.pitch_points.filter(p => p.kind === k).length < 2); if (LINE_TEXT[pitchMode] || !next) { pitchMode = null; if (!next) $('hint').textContent = 'All three lines are marked. Use Undo or Clear to change them.'; } else { pitchMode = next; v.pause(); } loadPitch(); };

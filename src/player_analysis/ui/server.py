@@ -634,6 +634,9 @@ def add_mark(pid: str, body: Mark):
 def remove_marks(pid: str, all: bool = False):
     d = folder(pid)
     marks = read(d / "marks.json", [])
+    if all and marks:           # another player: keep the old marks, drop what was written
+        write(d / "marks.previous.json", marks)     # about the previous one
+        (d / "assessment.json").unlink(missing_ok=True)
     write(d / "marks.json", [] if all else marks[:-1])
     return {"ok": True}
 
