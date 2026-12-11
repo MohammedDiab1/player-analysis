@@ -297,6 +297,30 @@ def refine(cam: Camera, marks: list, height_m: float, radius_m: float = 9.15) ->
     return moved(got.x)
 
 
+def steady(turn: np.ndarray, solved: np.ndarray, step: np.ndarray, focal: float, size: tuple,
+           spread: float = 12.0) -> np.ndarray:
+    """Matching against reference frames has no drift but wobbles by a pixel or two
+    from frame to frame; the picture's own frame-to-frame motion is smooth but
+    drifts. Keep the fine motion from the second and the long-run direction from
+    the first, so that lines drawn on the pitch stay put."""
+    total = len(turn)
+    k = _k(focal, size)
+    run = np.empty_like(turn)
+    run[0] = np.eye(3)
+    for f in range(1, total):
+        move = np.array([[1, 0, step[f, 0]], [0, 1, step[f, 1]], [0, 0, 1.0]])
+        run[f] = run[f - 1] @ _rotation(np.linalg.inv(k) @ move @ k).T
+    fix = np.einsum("nij,nkj->nik", turn, run)            # what the smooth path gets wrong
+    reach = int(3 * spread)
+    bell = np.exp(-0.5 * (np.arange(-reach, reach + 1) / spread) ** 2)
+    have = solved.astype(float)
+    weight = np.maximum(np.convolve(have, bell, mode="same"), 1e-9)
+    calm = np.stack([np.convolve(fix[:, i, j] * have, bell, mode="same") / weight
+                     for i in range(3) for j in range(3)], axis=1).reshape(total, 3, 3)
+    u, _, vt = np.linalg.svd(calm)
+    return np.einsum("nij,njk,nkl->nil", u, vt, run)
+
+
 def solve(video: str, shift: np.ndarray, people: pd.DataFrame, say=None, every: int = 3) -> Camera:
     """Follow the camera through the whole video. `shift` is the rough sideways
     shift of the picture per frame (sideline.camera_motion), used only to choose
@@ -310,10 +334,16 @@ def solve(video: str, shift: np.ndarray, people: pd.DataFrame, say=None, every: 
     keys = reference_frames(shift)
     wanted = set(keys) | set(range(0, total, every))
     feats, frames = {}, {}
+    small, window = (480, 270), cv2.createHanningWindow((480, 270), cv2.CV_32F)
+    step, before = np.zeros((total, 2)), None
     for f in range(total):              # one pass: features of every frame we will use
         ok, img = cap.read()
         if not ok:
             break
+        g = cv2.cvtColor(cv2.resize(img, small), cv2.COLOR_BGR2GRAY).astype(np.float32)
+        if before is not None:          # how the whole picture moved since the last frame
+            step[f] = np.array(cv2.phaseCorrelate(before, g, window)[0]) * size[0] / small[0]
+        before = g
         if f in wanted:
             got = match.features(f, img)
             (feats if f in keys else frames)[f] = got
@@ -360,6 +390,7 @@ def solve(video: str, shift: np.ndarray, people: pd.DataFrame, say=None, every: 
         a, b = known[max(0, j - 1)], known[min(len(known) - 1, j)]
         t = 0.0 if a == b else (f - a) / (b - a)
         turn[f] = _rotation((1 - t) * turn[a] + t * turn[b])
+    turn = steady(turn, solved, step, focal, size)
     turn = np.einsum("ij,njk->nik", turn[0].T, turn)        # the world is frame 0's view
     up, ratio = upright(turn, focal, size, people, size[1])
     return Camera(focal, turn, up, ratio, size, solved)

@@ -714,7 +714,7 @@ def pitch_overlay(pid: str):
             return [round(float(t), 2) for t in c + a * u + b * v]
 
         box = [at(-hl, -hw), at(hl, -hw), at(hl, hw), at(-hl, hw)]
-        lines = [[box[i], box[(i + 1) % 4]] for i in range(4)] + [[at(0, -hw), at(0, hw)]]
+        lines = [[box[i], box[(i + 1) % 4]] for i in range(4)]
     cam = geo["camera"]
     solved = None if cam is None else {
         "zoom": round(cam.focal / (sideline.FOCAL_PX_AT_1920 * cam.width / 1920), 1),

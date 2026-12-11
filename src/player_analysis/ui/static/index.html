@@ -163,7 +163,7 @@
       <span id="clock">0:00 / 0:00</span>
     </div>
     <div id="hint"></div>
-    <div id="vlegend"><span><i class="sw dot" style="background:#ffc828"></i>the player you follow</span><span><i class="sw box" style="border-color:#ff5aaa"></i>opponent (pink bib)</span><span><i class="sw box" style="border-color:#fff"></i>teammate</span><span><i class="sw box" style="border-color:#3df08a"></i>teammate who looks free</span><span><i class="sw" style="background:#46e1ff"></i>pitch you marked</span><span style="color:var(--muted)">Boxes show when the video is paused.</span></div>
+    <label class="note" style="display:block;margin:6px 0 0"><input type="checkbox" id="showpitch"> Show the pitch outline on the video</label><div id="vlegend"><span><i class="sw dot" style="background:#ffc828"></i>the player you follow</span><span><i class="sw box" style="border-color:#ff5aaa"></i>opponent (pink bib)</span><span><i class="sw box" style="border-color:#fff"></i>teammate</span><span><i class="sw box" style="border-color:#3df08a"></i>teammate who looks free</span><span><i class="sw" style="background:#46e1ff"></i>pitch you marked</span><span style="color:var(--muted)">Boxes show when the video is paused.</span></div>
     <div id="boardwrap">
       <div id="boardhead">
         <h3 id="boardtitle">Analysis board</h3>
@@ -367,14 +367,14 @@ function draw() {
     ctx.fillStyle = 'rgba(16,20,28,.9)'; ctx.fillRect(cx - w / 2, y0 - 72, w, 34);
     ctx.fillStyle = '#ffc828'; ctx.fillText(name, cx, y0 - 47);
   }
-  if (G && f < G.yaw.length && !window.reporting) {
-    ctx.strokeStyle = 'rgba(70,225,255,.95)'; ctx.lineWidth = 4; ctx.lineJoin = 'round';
+  if (G && f < G.yaw.length && !window.reporting && (pitchMode || localStorage.showPitch !== '0')) {
+    ctx.strokeStyle = pitchMode ? 'rgba(70,225,255,.95)' : 'rgba(70,225,255,.6)'; ctx.lineWidth = pitchMode ? 4 : 2.5; ctx.lineJoin = 'round';
     for (const [a, b] of G.lines) {
       ctx.beginPath(); let pen = false;
       for (let i = 0; i <= 32; i++) { const q = project([a[0] + (b[0] - a[0]) * i / 32, a[1] + (b[1] - a[1]) * i / 32], f); if (!q) { pen = false; continue; } pen ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); pen = true; }
       ctx.stroke();
     }
-    for (const w of G.points) { const q = project(w, f); if (!q) continue; ctx.fillStyle = '#46e1ff'; ctx.strokeStyle = '#0c1016'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(q[0], q[1], 11, 0, 7); ctx.fill(); ctx.stroke(); }
+    for (const w of pitchMode ? G.points : []) { const q = project(w, f); if (!q) continue; ctx.fillStyle = '#46e1ff'; ctx.strokeStyle = '#0c1016'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(q[0], q[1], 11, 0, 7); ctx.fill(); ctx.stroke(); }
   }
   if (v.paused) {
     for (const q of paused.people) {
@@ -467,6 +467,8 @@ $('reset').onclick = async () => { await api(`/api/projects/${P.id}/marks?all=tr
 const LINE_ORDER = ['own_line', 'attack_line', 'near_line'];
 const LINE_TEXT = {own_line: 'Marking the goal line his team DEFENDS.', attack_line: 'Marking the goal line they ATTACK.', near_line: 'Marking the touchline nearest the camera.', far_line: 'Marking the far touchline.'};
 $('plines').onclick = () => { const next = LINE_ORDER.find(k => P.pitch_points.filter(p => p.kind === k).length < 2); if (LINE_TEXT[pitchMode] || !next) { pitchMode = null; if (!next) $('hint').textContent = 'All three lines are marked. Use Undo or Clear to change them.'; } else { pitchMode = next; v.pause(); } loadPitch(); };
+$('showpitch').checked = localStorage.showPitch !== '0';
+$('showpitch').onchange = e => { localStorage.showPitch = e.target.checked ? '1' : '0'; };
 $('pcircle').onclick = () => { pitchMode = pitchMode === 'circle' ? null : 'circle'; if (pitchMode) v.pause(); loadPitch(); };
 $('pradius').onchange = async e => { await api(`/api/projects/${P.id}/settings`, 'POST', {circle_radius_m: +e.target.value || 9.15}); await refresh(); if (P.board) $('analyse').click(); };
 $('pfar').onclick = () => { pitchMode = pitchMode === 'far_line' ? null : 'far_line'; if (pitchMode) v.pause(); loadPitch(); };
